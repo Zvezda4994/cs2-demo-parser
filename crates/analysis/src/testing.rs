@@ -9,7 +9,7 @@ pub const TICK_RATE: f32 = 64.0;
 /// Players stand still at (0, 0, 0) unless a test changes their records.
 pub struct Builder {
     sides: Vec<Side>,
-    m: Match,
+    pub m: Match,
 }
 
 impl Builder {

@@ -2,6 +2,7 @@
 
 mod matches;
 mod raw;
+mod review;
 mod stats;
 
 use clap::{Parser, Subcommand, ValueEnum};
@@ -73,6 +74,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Review the deaths of one player and rank the mistakes over all demos
+    Review {
+        #[arg(required = true)]
+        demos: Vec<PathBuf>,
+        #[arg(long, default_value = "zvezda")]
+        player: String,
+        #[arg(long)]
+        json: bool,
+        /// Also show deaths without a flag
+        #[arg(long)]
+        all: bool,
+        /// Review every player of the demos and print that as JSON
+        #[arg(long, conflicts_with_all = ["player", "all"])]
+        everyone: bool,
+    },
     /// Print the record of every tick as CSV: position, angles, velocity, health, money...
     Ticks {
         demo: PathBuf,
@@ -93,6 +109,8 @@ fn run(cli: Cli) -> AnyResult {
         Command::Stats { demos, player, side, json } => {
             stats::run(&demos, player.as_deref(), side.map(Side::from), json)
         }
+        Command::Review { demos, everyone: true, .. } => review::run_everyone(&demos),
+        Command::Review { demos, player, json, all, .. } => review::run(&demos, &player, json, all),
         Command::Ticks { demo, player, every } => {
             matches::print_ticks(&demo, player.as_deref(), every)
         }

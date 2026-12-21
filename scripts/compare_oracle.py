@@ -396,7 +396,10 @@ def compare_ticks(parser, demo, match, every, report):
         just_thrown = pd.Series(thrown, index=both.index) & (both[column] + 1 == counts)
         check(column, (both[column] != counts) & ~just_thrown)
 
-    # The oracle has no velocity, so work it out from its positions.
+    # The oracle has no velocity, so work it out from its positions. When a round
+    # starts the players are moved to their spawns. That is not a velocity, and I
+    # report 0 there, so on exactly those ticks 0 is what I expect.
+    starts = {r["start_tick"] for r in match["rounds"]}
     before = parser.parse_ticks(["X", "Y", "Z"], ticks=[t - 1 for t in ticks])
     before["tick"] += 1
     before["steam_id"] = before["steamid"].astype(str)
@@ -404,6 +407,7 @@ def compare_ticks(parser, demo, match, every, report):
                       suffixes=("", "_before"))
     for axis in "XYZ":
         speed = (both[axis].astype(float) - both[axis + "_before"].astype(float)) * 64
+        speed[both["tick"].isin(starts)] = 0
         check("vel_" + axis.lower(), (both["vel_" + axis.lower()] - speed).abs() > 0.1)
 
 
@@ -527,6 +531,70 @@ def second_implementation(parser):
     return pd.DataFrame({n: [out[n][p] for p in players] for n in names}, index=players)
 
 
+def compare_review(parser, demo, report):
+    """Works out three of the review rules again from the oracle's data, for every
+    player, and compares which deaths are flagged and the distances."""
+    match = json.loads(subprocess.run([BINARY, "match", demo], capture_output=True,
+                                      check=True).stdout)
+    kills = [k for k in match["kills"] if not k["friendly"] and k["attacker"] is not None
+             and k["tick"] <= match["rounds"][k["round"]]["end_tick"]]
+    ids = [p["steam_id"] for p in match["players"]]
+    table = parser.parse_ticks(["X", "Y", "Z", "team_num", "is_alive", "inventory"],
+                               ticks=sorted({k["tick"] - 1 for k in kills}))
+    state = {(r["tick"], str(r["steamid"])): r for r in table.to_dict("records") if r["is_alive"]}
+    deaths = parser.parse_event("player_death").to_dict("records")
+
+    theirs = {}
+    for k in kills:
+        tick, victim = k["tick"], ids[k["victim"]]
+        me = state.get((tick - 1, victim))
+        if me is None:
+            continue
+        near = [math.dist([me[a] for a in "XYZ"], [r[a] for a in "XYZ"])
+                for (t, i), r in state.items()
+                if t == tick - 1 and i != victim and r["team_num"] == me["team_num"]]
+        end = match["rounds"][k["round"]]["last_tick"]
+        killer = ids[k["attacker"]]
+        traded = any(d["user_steamid"] == killer and tick <= d["tick"] <= min(tick + 320, end)
+                     and d["attacker_steamid"] not in (None, killer) for d in deaths)
+        grenades = [i for i in me["inventory"] if i in (
+            "Flashbang", "Smoke Grenade", "High Explosive Grenade", "Molotov",
+            "Incendiary Grenade")]
+        time = (tick - match["rounds"][k["round"]]["freeze_end_tick"]) / 64
+        flags = set()
+        if near and not traded:
+            flags.add("untraded_death")
+        if near and min(near) > 1000:
+            flags.add("far_from_teammates")
+        if len(grenades) >= 2 and time >= 20:
+            flags.add("unused_utility")
+        theirs[(tick, victim)] = (flags, min(near, default=0))
+
+    checked = ("untraded_death", "far_from_teammates", "unused_utility")
+    wrong, far, total, examples = Counter(), 0, 0, {}
+    run = subprocess.run([BINARY, "review", demo, "--everyone"], capture_output=True, check=True)
+    for review in json.loads(run.stdout):
+        steam_id = ids[review["player"]]
+        for death in review["deaths"]:
+            if (death["tick"], steam_id) not in theirs:
+                continue
+            total += 1
+            flags, near = theirs[(death["tick"], steam_id)]
+            mine = {f["rule"]: f for f in death["flags"]}
+            for rule in checked:
+                if (rule in mine) != (rule in flags):
+                    wrong[rule] += 1
+                    examples[rule] = f"tick {death['tick']}: mine {rule in mine}"
+            for flag in mine.values():
+                for e in flag["evidence"]:
+                    if e["name"] == "nearest teammate (units)" and abs(e["value"] - near) > 0.1:
+                        far += 1
+    report.add("review", "deaths found", len(theirs), len(theirs) - total)
+    for rule in checked:
+        report.add("review", rule, total, wrong[rule], examples.get(rule, ""))
+    report.add("review", "nearest teammate distance", total, far)
+
+
 def compare(what, path, every):
     from demoparser2 import DemoParser
 
@@ -538,6 +606,8 @@ def compare(what, path, every):
         compare_match(parser, path, every, report)
     elif what == "stats":
         compare_stats(parser, path, report)
+    elif what == "review":
+        compare_review(parser, path, report)
     else:
         compare_fields(parser, path, every, report)
     return report.rows
@@ -580,7 +650,8 @@ def main():
     failed = False
     with ProcessPoolExecutor(max_workers=free_workers()) as pool:
         jobs = [
-            (name, [pool.submit(compare, what, path, args.every) for what in ("fields", "events", "match", "stats")])
+            (name, [pool.submit(compare, what, path, args.every)
+                    for what in ("fields", "events", "match", "stats", "review")])
             for name, path in paths.items()
         ]
         for name, parts in jobs:

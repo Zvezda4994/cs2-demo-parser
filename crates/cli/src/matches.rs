@@ -58,7 +58,7 @@ pub fn print_ticks(demo: &Path, player: Option<&str>, every: i32) -> AnyResult {
         out,
         "tick,steam_id,x,y,z,vel_x,vel_y,vel_z,pitch,yaw,health,armor,helmet,defuser,weapon,weapon_id,ammo,\
          flash,smoke,he,fire,decoy,money,equipment_value,blind_left,scoped,walking,ducking,\
-         on_ground,has_bomb,place"
+         on_ground,has_bomb,spotted_by,place"
     )?;
     for (id, rows) in m.ticks.iter().enumerate() {
         if only.is_some_and(|o| o != id) {
@@ -73,7 +73,7 @@ pub fn print_ticks(demo: &Path, player: Option<&str>, every: i32) -> AnyResult {
             writeln!(
                 out,
                 "{},{steam_id},{x:.3},{y:.3},{z:.3},{vx:.2},{vy:.2},{vz:.2},{:.3},{:.3},{},{},{},{},\
-                 {},{},{},{flash},{smoke},{he},{fire},{decoy},{},{},{:.2},{},{},{},{},{},{}",
+                 {},{},{},{flash},{smoke},{he},{fire},{decoy},{},{},{:.2},{},{},{},{},{},{},{}",
                 t.tick,
                 t.pitch,
                 t.yaw,
@@ -92,6 +92,7 @@ pub fn print_ticks(demo: &Path, player: Option<&str>, every: i32) -> AnyResult {
                 f(Flags::DUCKING),
                 f(Flags::ON_GROUND),
                 f(Flags::HAS_BOMB),
+                t.spotted_by,
                 m.place(t),
             )?;
         }

@@ -3,10 +3,12 @@
 
 pub mod collect;
 pub mod model;
+pub mod review;
 pub mod stats;
 #[cfg(test)]
 mod testing;
 pub mod weapon;
+pub mod winprob;
 
 pub use collect::load;
 pub use model::Match;

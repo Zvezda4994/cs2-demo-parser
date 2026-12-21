@@ -104,3 +104,60 @@ damage have to equal the in-game scoreboard. The rest is calculated a second tim
 in Python from the oracle's data. I wrote both versions, so a wrong idea can be in
 both. That happened: both counted assists for the victim's teammates, and only
 the scoreboard showed it.
+
+## 12. Thresholds of the review rules
+
+All thresholds are constants with a comment at the top of
+`crates/analysis/src/review/rules.rs`. Where they come from:
+
+- Far from teammates is more than 1000 units. In the development demos (574
+  deaths, all ten players) 40% of the deaths with a teammate within 450 units were
+  traded, 18% between 450 and 1000, and 7% beyond that.
+- Shooting while moving uses the number that the game itself sends with every
+  bullet: how much of the inaccuracy comes from movement. The rule asks for more
+  than half. No speed limit per weapon was needed.
+- The rest (0.5 s of blindness left, 2 grenades, 20 s into the round, the money
+  limits, the distances for a repeek) are my choices. They are not measured, so
+  those rules get medium confidence at most, except where money and armor are plain
+  facts.
+
+Every rule prints its values, so a flag can be checked by hand.
+
+## 13. Repeeking needs to know who saw whom
+
+The demo has no line of sight. It has a bit mask of who has spotted a player, which
+is only updated about every half second, and 36% of the deaths happen before the
+killer's bit is set. I count contact as spotted, hit or shot in the direction of
+the enemy, and only flag a clear pattern: contact, a break, moved away and came
+back to nearly the same spot and angle. The rule misses many repeeks. In the
+development demos it fires 18 times in 583 deaths, and never for me.
+
+## 14. The cost of a death
+
+To rank mistakes I need to know what a death costs. I fit a formula with two
+numbers on who is alive: odds of T = (T alive / CT alive)^3.6, times 1.2 with the
+bomb planted. The data is 621 situations from 3 matches. Leaving one match out
+moves the 3.6 between 3.1 and 5.2, so it is a rough number. It is good enough to
+say that a death in a 2v2 costs more than one in a 5v1. It ignores money, time and
+position.
+
+The cost is what the death cost, not what the mistake cost. A death with three
+flags counts fully for all three. So I print it as an estimate and say that the
+numbers can't be added up.
+
+## 15. Confidence, and comparing with the others
+
+A flag counts for 1.0, 0.7 or 0.4 of its cost with high, medium or low confidence.
+These weights are a choice. High means that the values are facts in the demo. It
+does not mean that the other play would have won the round.
+
+Next to my rate I print the rate of the other nine players in the same matches.
+Without that, "untraded death" looks terrible: 60% of my deaths. Everyone else has
+68%, so it is mostly how these matches go.
+
+## 16. How far the review is checked
+
+The oracle script works out three rules (untraded, far, unused utility) again from
+the oracle's data for every death of every player and gets the same deaths. The
+other rules only have unit tests with made-up situations and the flags I looked at
+by hand.
