@@ -1,0 +1,16 @@
+/target
+**/*.rs.bk
+
+# Demo files are large and contain other people's names and Steam IDs.
+*.dem
+# Local config that maps short names (dev1, holdout) to demo paths.
+/demos.local.json
+# Anything generated from a demo.
+/out/
+/oracle-cache/
+
+CLAUDE.md
+.claude/
+__pycache__/
+.venv/
+/.cargo/
