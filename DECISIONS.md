@@ -34,3 +34,22 @@ a Rust crate, so `cargo build` works with nothing else installed.
 Memory mapping the demo needs `unsafe` (another process could change the file
 while I read it). Reading 300 MB into memory takes a fraction of a second, so I
 do that and keep `unsafe_code = "forbid"` for the workspace.
+
+## 5. Two places where I don't follow the oracle
+
+The comparison finds two differences with `demoparser2` that I looked into and
+kept. The script checks for exactly these cases, so any other difference in the
+same events still fails.
+
+- `round_officially_ended`: the oracle returns every one twice, at the same
+  ticks. The demo has each of them once.
+- `player_connect`: the oracle lists the event but returns no rows. The demo has
+  them, and a `player_connect_full` follows for the same slot each time.
+
+## 6. Events see the state at the end of their tick
+
+In a packet, events can come before or after the entity update of the same tick.
+I hold events back until the entities are updated, so an event handler always
+sees the end of the tick. The one thing to watch: a player who dies has health 0
+in the `player_death` handler. For the state before a death I use the tick
+before.

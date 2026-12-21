@@ -1,0 +1,313 @@
+"""Compares my parser with demoparser2 on the same demo.
+
+    python scripts/compare_oracle.py dev1 dev2 dev3
+
+A name is looked up in demos.local.json, anything else is used as a path. The
+demos run in parallel. The exit code is 1 if anything is different that is not
+explained in KNOWN_DIFFERENCES. No player names or Steam IDs are printed.
+"""
+
+import argparse
+import json
+import math
+import os
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BINARY = ROOT / "target" / "release" / ("cs2demo.exe" if sys.platform == "win32" else "cs2demo")
+
+# Events that demoparser2 makes up itself. They are not in the demo's event list,
+# so my raw event output can't have them.
+MADE_UP_EVENTS = {"round_end", "fire_bullets", "player_bullet_hit", "rank_update", "server_cvar"}
+
+HITGROUPS = {
+    0: "generic", 1: "head", 2: "chest", 3: "stomach", 4: "left_arm", 5: "right_arm",
+    6: "left_leg", 7: "right_leg", 8: "neck", 9: "unk", 10: "gear",
+}
+
+# Event keys that hold a player: my key -> the start of the oracle's column.
+PLAYER_KEYS = {"userid": "user", "attacker": "attacker", "assister": "assister", "victim": "victim"}
+
+# My field name -> the oracle's name.
+PAWN, CTRL = "CCSPlayerPawn", "CCSPlayerController"
+BODY = f"{PAWN}.CBodyComponentBaseAnimGraph"
+FIELDS = {
+    f"{PAWN}.m_iHealth": None,
+    f"{PAWN}.m_ArmorValue": None,
+    f"{PAWN}.m_lifeState": None,
+    f"{PAWN}.m_iTeamNum": None,
+    f"{PAWN}.m_fFlags": None,
+    f"{PAWN}.m_szLastPlaceName": None,
+    f"{PAWN}.m_flFlashDuration": None,
+    f"{PAWN}.m_flFlashMaxAlpha": None,
+    f"{PAWN}.m_bIsScoped": None,
+    f"{PAWN}.m_bIsWalking": None,
+    f"{PAWN}.m_bIsDefusing": None,
+    f"{PAWN}.m_bInBuyZone": None,
+    f"{PAWN}.m_bInBombZone": None,
+    f"{PAWN}.m_bSpotted": None,
+    f"{PAWN}.m_iShotsFired": None,
+    f"{PAWN}.m_flVelocityModifier": None,
+    f"{PAWN}.m_unCurrentEquipmentValue": None,
+    f"{PAWN}.m_unRoundStartEquipmentValue": None,
+    f"{PAWN}.m_unFreezetimeEndEquipmentValue": None,
+    f"{PAWN}.m_hController": None,
+    f"{PAWN}.m_angEyeAngles": ("pitch", "yaw"),
+    f"{PAWN}.CBodyComponent.m_cellX": f"{BODY}.m_cellX",
+    f"{PAWN}.CBodyComponent.m_cellY": f"{BODY}.m_cellY",
+    f"{PAWN}.CBodyComponent.m_cellZ": f"{BODY}.m_cellZ",
+    f"{PAWN}.CBodyComponent.m_vecX": f"{BODY}.m_vecX",
+    f"{PAWN}.CBodyComponent.m_vecY": f"{BODY}.m_vecY",
+    f"{PAWN}.CBodyComponent.m_vecZ": f"{BODY}.m_vecZ",
+    f"{PAWN}.m_pWeaponServices.m_hActiveWeapon": f"{PAWN}.CCSPlayer_WeaponServices.m_hActiveWeapon",
+    f"{PAWN}.m_pItemServices.m_bHasHelmet": f"{PAWN}.CCSPlayer_ItemServices.m_bHasHelmet",
+    f"{PAWN}.m_pItemServices.m_bHasDefuser": f"{PAWN}.CCSPlayer_ItemServices.m_bHasDefuser",
+    f"{PAWN}.m_pMovementServices.m_flDuckAmount": f"{PAWN}.CCSPlayer_MovementServices.m_flDuckAmount",
+    f"{PAWN}.m_pMovementServices.m_flMaxspeed": f"{PAWN}.CCSPlayer_MovementServices.m_flMaxspeed",
+    f"{CTRL}.m_iPing": None,
+    f"{CTRL}.m_iTeamNum": None,
+    f"{CTRL}.m_iScore": None,
+    f"{CTRL}.m_iMVPs": None,
+    f"{CTRL}.m_bPawnIsAlive": None,
+    f"{CTRL}.m_iPawnHealth": None,
+    f"{CTRL}.m_pInGameMoneyServices.m_iAccount":
+        f"{CTRL}.CCSPlayerController_InGameMoneyServices.m_iAccount",
+    f"{CTRL}.m_pInGameMoneyServices.m_iTotalCashSpent":
+        f"{CTRL}.CCSPlayerController_InGameMoneyServices.m_iTotalCashSpent",
+    f"{CTRL}.m_pInGameMoneyServices.m_iCashSpentThisRound":
+        f"{CTRL}.CCSPlayerController_InGameMoneyServices.m_iCashSpentThisRound",
+    f"{CTRL}.m_pActionTrackingServices.m_iKills":
+        f"{CTRL}.CCSPlayerController_ActionTrackingServices.m_iKills",
+    f"{CTRL}.m_pActionTrackingServices.m_iDamage":
+        f"{CTRL}.CCSPlayerController_ActionTrackingServices.m_iDamage",
+}
+
+
+
+def doubled(mine, theirs):
+    """demoparser2 returns every round_officially_ended twice. This checks that it
+    is exactly that: the same ticks as mine, two of each."""
+    return sorted(t["tick"] for t in theirs) == sorted(2 * [m["tick"] for m in mine])
+
+
+def not_supported(mine, theirs):
+    """demoparser2 lists player_connect as an event but returns no rows for it.
+    The demo does have them: a player_connect_full follows for the same player."""
+    return bool(mine) and not theirs
+
+
+# Event name -> a check that the difference is exactly the one I looked into. If
+# the check fails, the event counts as a mismatch like any other.
+KNOWN_DIFFERENCES = {"round_officially_ended": doubled, "player_connect": not_supported}
+
+
+def ours(demo, *args):
+    """Runs my tool and returns one dict per line of output."""
+    run = subprocess.run([BINARY, args[0], demo, *args[1:]], capture_output=True, check=False)
+    if run.returncode != 0:
+        raise RuntimeError(run.stderr.decode())
+    return [json.loads(line) for line in run.stdout.splitlines()]
+
+
+def is_missing(v):
+    return v is None or v == "" or (isinstance(v, float) and math.isnan(v))
+
+
+def same(a, b):
+    if a == b:
+        return True
+    if is_missing(a) or is_missing(b):
+        return is_missing(a) and is_missing(b)
+    if isinstance(a, str) or isinstance(b, str):
+        return str(a) == str(b)
+    if isinstance(a, float) or isinstance(b, float):
+        return math.isclose(float(a), float(b), rel_tol=1e-5, abs_tol=1e-3)
+    return int(a) == int(b)
+
+
+class Report:
+    def __init__(self):
+        self.rows = []
+
+    def add(self, check, name, total, bad, example="", known=None):
+        self.rows.append((check, name, total, bad, example, known))
+
+
+def compare_events(parser, demo, report):
+    mine = defaultdict(list)
+    for event in ours(demo, "events"):
+        mine[event["event"]].append(event)
+    add_missing_steam_ids(mine)
+    names = set(parser.list_game_events()) - MADE_UP_EVENTS
+    for name in sorted(names | set(mine)):
+        table = parser.parse_event(name) if name in names else []
+        theirs = table.to_dict("records") if len(table) else []
+        difference = abs(len(theirs) - len(mine[name]))
+        example = f"mine {len(mine[name])}, oracle {len(theirs)}" if difference else ""
+        explain = KNOWN_DIFFERENCES.get(name)
+        if explain and explain(mine[name], theirs):
+            report.add("event count", name, len(theirs), difference, example, explain.__doc__)
+        else:
+            report.add("event count", name, len(theirs), difference, example)
+            compare_event_values(name, mine[name], theirs, report)
+
+
+def add_missing_steam_ids(events):
+    """In other_death the attacker is declared as a plain number instead of a
+    player, so my tool prints only the slot. Look up the id from other events."""
+    values = [e["values"] for group in events.values() for e in group]
+    slots = {v[k]: v[k + "_steam_id"] for v in values for k in PLAYER_KEYS if k + "_steam_id" in v}
+    for v in values:
+        for key in PLAYER_KEYS.keys() & v.keys():
+            v.setdefault(key + "_steam_id", slots.get(v[key]))
+
+
+def compare_event_values(name, mine, theirs, report):
+    # Events of one tick can be in a different order, so match them up by tick
+    # and by how well the values agree.
+    by_tick = defaultdict(list)
+    for t in theirs:
+        by_tick[t["tick"]].append(t)
+    total, bad = 0, Counter()
+    example = {}
+    for event in mine:
+        candidates = by_tick[event["tick"]]
+        if not candidates:
+            total += 1
+            bad["tick"] += 1
+            continue
+        results = [event_differences(event["values"], c) for c in candidates]
+        best = min(range(len(results)), key=lambda i: len(results[i][1]))
+        checked, wrong = results[best]
+        candidates.pop(best)
+        total += checked
+        for key, a, b in wrong:
+            bad[key] += 1
+            example.setdefault(key, f"mine {a!r}, oracle {b!r}" if "steam" not in key else "id")
+    report.add("event values", name, total, sum(bad.values()),
+               "; ".join(f"{k} x{n}: {example.get(k, '')}" for k, n in bad.items()))
+
+
+def event_differences(values, theirs):
+    checked, wrong = 0, []
+    for key, value in values.items():
+        if key.endswith("_steam_id") or key.endswith("_pawn"):
+            continue
+        if key in PLAYER_KEYS:
+            column = PLAYER_KEYS[key] + "_steamid"
+            value = values[key + "_steam_id"]
+            value = None if value == "0" else value
+        else:
+            column = key
+        if column not in theirs:
+            continue
+        other = theirs[column]
+        if key == "hitgroup":
+            value = HITGROUPS.get(value, value)
+        checked += 1
+        if not same(value, other):
+            wrong.append((key, value, other))
+    return checked, wrong
+
+
+def compare_fields(parser, demo, every, report):
+    rows = ours(demo, "props", "--every", str(every), *FIELDS)
+    ticks = sorted({r["tick"] for r in rows})
+    columns = []
+    for mine, theirs in FIELDS.items():
+        columns += list(theirs) if isinstance(theirs, tuple) else [theirs or mine]
+    table = parser.parse_ticks(columns, ticks=ticks)
+    theirs = {(r["tick"], str(r["steamid"])): r for r in table.to_dict("records")}
+    total, bad, example, both = Counter(), Counter(), {}, 0
+    empty = set(FIELDS)
+    for row in rows:
+        other = theirs.get((row["tick"], row["steam_id"]))
+        if other is None or row["steam_id"] == "0":
+            continue
+        both += 1
+        for field, column in FIELDS.items():
+            value = row["values"].get(field)
+            if isinstance(column, tuple):
+                pairs = [(value[i] if value else None, other[c]) for i, c in enumerate(column)]
+            else:
+                pairs = [(value, other[column or field])]
+            total[field] += 1
+            if field in empty and not all(is_missing(b) for _, b in pairs):
+                empty.discard(field)
+            if not all(same(a, b) for a, b in pairs):
+                bad[field] += 1
+                example.setdefault(field, f"tick {row['tick']}: mine/oracle {pairs}")
+    report.add("player rows", "at sampled ticks", len(theirs), len(theirs) - both)
+    for field in FIELDS:
+        report.add("field", field, total[field], bad[field], example.get(field, ""))
+        # Nothing against nothing always matches, so a field that is always empty
+        # in the oracle was not tested at all.
+        report.add("field has values", field, 1, int(field in empty), "always empty in the oracle")
+
+
+def compare(what, path, every):
+    from demoparser2 import DemoParser
+
+    parser = DemoParser(str(path))
+    report = Report()
+    if what == "events":
+        compare_events(parser, path, report)
+    else:
+        compare_fields(parser, path, every, report)
+    return report.rows
+
+
+def free_workers():
+    """At most 6, because each job holds a whole demo in memory twice."""
+    return max(1, min(6, (os.cpu_count() or 2) // 2))
+
+
+def print_report(rows, verbose):
+    """Prints the differences and a summary. Returns True if any is unexplained."""
+    summary = defaultdict(lambda: [0, 0, 0])
+    for check, item, total, bad, example, known in rows:
+        counts = summary[check]
+        counts[0] += total
+        counts[2 if known else 1] += bad
+        if bad or verbose:
+            status = "KNOWN" if bad and known else "DIFF" if bad else "ok"
+            print(f"  {status:5} {check}: {item}: {bad} of {total} differ. {example}")
+            if bad and known:
+                print("        " + " ".join(known.split()))
+    for check, (total, bad, known) in summary.items():
+        print(f"  {check}: {total} compared, {bad} unexplained, {known} known")
+    return any(bad for _, bad, _ in summary.values())
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("demos", nargs="+")
+    args.add_argument("--every", type=int, default=64,
+                      help="compare fields every N ticks (I use 16 to sign off a milestone)")
+    args.add_argument("--verbose", action="store_true", help="also list checks that passed")
+    args = args.parse_args()
+
+    config = ROOT / "demos.local.json"
+    names = json.loads(config.read_text()) if config.exists() else {}
+    paths = {d: ROOT / names[d] if d in names else Path(d) for d in args.demos}
+
+    failed = False
+    with ProcessPoolExecutor(max_workers=free_workers()) as pool:
+        jobs = [
+            (name, [pool.submit(compare, what, path, args.every) for what in ("fields", "events")])
+            for name, path in paths.items()
+        ]
+        for name, parts in jobs:
+            print(f"\n== {name}")
+            rows = [row for part in parts for row in part.result()]
+            failed |= print_report(rows, args.verbose)
+    print("\nFAILED" if failed else "\nPASSED")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

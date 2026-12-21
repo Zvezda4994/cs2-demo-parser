@@ -22,6 +22,8 @@ pub enum EventValue {
     Int(i64),
     U64(u64),
     Bool(bool),
+    /// The slot of a player. Use `GameEvent::player` to read it.
+    Player(i32),
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +48,7 @@ impl GameEvent {
             EventValue::Int(v) => Some(*v),
             EventValue::U64(v) => Some(*v as i64),
             EventValue::Bool(v) => Some(i64::from(*v)),
+            EventValue::Player(v) => Some(i64::from(*v)),
             _ => None,
         }
     }
@@ -60,6 +63,14 @@ impl GameEvent {
     pub fn str(&self, key: &str) -> Option<&str> {
         match self.get(key)? {
             EventValue::Str(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// The player slot, or None if nobody is meant (falling damage, for example).
+    pub fn player(&self, key: &str) -> Option<usize> {
+        match self.get(key)? {
+            EventValue::Player(v) => player_slot(*v),
             _ => None,
         }
     }
@@ -101,11 +112,18 @@ impl EventTypes {
     }
 }
 
+/// "Nobody" is sent as -1 or as 65535, depending on the event.
+fn player_slot(raw: i32) -> Option<usize> {
+    let slot = raw & 0xFFFF;
+    (slot < 64).then_some(slot as usize)
+}
+
 fn value(key: KeyT) -> EventValue {
     match key.r#type() {
         1 => EventValue::Str(key.val_string.unwrap_or_default()),
         2 => EventValue::Float(key.val_float()),
-        4 | 9 => EventValue::Int(key.val_short().into()),
+        4 => EventValue::Int(key.val_short().into()),
+        9 => EventValue::Player(key.val_short()),
         5 => EventValue::Int(key.val_byte().into()),
         6 => EventValue::Bool(key.val_bool()),
         7 => EventValue::U64(key.val_uint64()),
