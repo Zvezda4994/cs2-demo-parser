@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = ["crates/parser", "crates/analysis", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+publish = false
+
+[workspace.lints.rust]
+# The rule for this project is no unsafe without a written reason. So far there
+# is none at all, so the compiler can enforce it.
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "allow"
+
+[profile.release]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev]
+opt-level = 1

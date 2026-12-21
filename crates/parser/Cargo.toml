@@ -1,0 +1,19 @@
+[package]
+name = "demo-parser"
+description = "Reads Counter-Strike 2 demo files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+prost = "0.14"
+snap = "1"
+thiserror = "2"
+
+[build-dependencies]
+prost-build = "0.14"
+protox = "0.9"
+
+[lints]
+workspace = true
