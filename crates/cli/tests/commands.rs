@@ -84,3 +84,22 @@ fn not_a_demo() {
     assert_eq!(out.status.code(), Some(1));
     assert!(!String::from_utf8_lossy(&out.stderr).contains("panicked"));
 }
+
+#[test]
+fn folders_and_patterns() {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("a.dem"), test_demo::match_file()).unwrap();
+    std::fs::write(folder.join("b.dem"), test_demo::match_file()).unwrap();
+    std::fs::write(folder.join("broken.dem"), b"not a demo").unwrap();
+    let review = |path: PathBuf| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cs2demo"));
+        command.arg("review").arg(path).args(["--player", "bravo", "--json"]).output().unwrap()
+    };
+    let out = review(folder.clone());
+    // The broken one is skipped, but not silently.
+    assert!(String::from_utf8_lossy(&out.stderr).contains("skipped broken.dem"));
+    assert_eq!(json(&out)["files"], serde_json::json!(["a.dem", "b.dem"]));
+    let out = review(folder.join("a*.dem"));
+    assert_eq!(json(&out)["files"], serde_json::json!(["a.dem"]));
+}

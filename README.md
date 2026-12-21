@@ -45,10 +45,11 @@ cs2demo stats *.dem --player zvezda          K/D, ADR, KAST, opening duels, trad
 cs2demo review *.dem --player zvezda         my deaths, with flags, and my worst habits
 cs2demo ticks match.dem --player zvezda      every tick as CSV
 cs2demo events match.dem                     raw game events
-cs2demo props match.dem                      raw entity fields
+cs2demo props match.dem CCSPlayerPawn.m_iHealth    raw entity fields
 ```
 
-`stats` and `review` print text, or JSON with `--json`. Names are matched without
+`stats` and `review` take several demos, a folder, or a pattern such as `*.dem`.
+They print text, or JSON with `--json`. Names are matched without
 looking at upper and lower case, and a Steam ID works too.
 
 Each flag in the review has the values it is based on and a `demo_gototick` command

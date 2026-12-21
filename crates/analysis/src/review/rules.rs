@@ -1,15 +1,15 @@
 //! The rules. Each one is a function from a death (or a round) to a flag, with
 //! its limits as constants at the top.
 //!
-//! Where a limit comes from my data I say so. That data is all 574 deaths of all
-//! ten players in my three development demos.
+//! Where a limit comes from my data I say so. That data is all deaths of all ten
+//! players in my three development demos, 498 of them with a teammate alive.
 
 use super::*;
 use crate::stats::TRADE_SECONDS;
 use crate::weapon::{Grenade, Kind};
 
-/// Past this distance only 7% of the deaths in my data were traded. Under 450
-/// units it was 40%, in between 18%.
+/// Past this distance only 6% of the deaths in my data were traded. Under 450
+/// units it was 39%, in between 18%.
 pub const FAR: f32 = 1000.0;
 pub const NEAR: f32 = 450.0;
 
@@ -150,7 +150,7 @@ fn far_from_teammates(ctx: &DeathContext) -> Option<Flag> {
             number("teammates alive", teammates.len() as u32),
         ],
         "Consider staying within about 450 units of a teammate when you expect a fight. In my \
-         data 40% of deaths at that distance were traded, and 7% beyond 1000 units.",
+         data 39% of deaths at that distance were traded, and 6% beyond 1000 units.",
     )
 }
 

@@ -1,11 +1,12 @@
 //! The `stats` command.
 
-use crate::matches::{find_player, load};
+use crate::files::{file_name, for_each_match};
 use crate::AnyResult;
 use demo_analysis::model::Side;
 use demo_analysis::stats::{self, Stats};
 use demo_analysis::Match;
 use serde::Serialize;
+use serde_json::{json, Value as Json};
 use std::path::PathBuf;
 
 #[derive(Serialize)]
@@ -20,25 +21,28 @@ struct Row<'a> {
 }
 
 pub fn run(demos: &[PathBuf], player: Option<&str>, side: Option<Side>, json: bool) -> AnyResult {
-    let mut output = Vec::new();
-    for demo in demos {
-        let m = load(demo)?;
-        let only = player.map(|who| find_player(&m, who)).transpose()?;
-        let all = stats::compute(&m, |_, s| side.is_none_or(|wanted| wanted == s));
+    let computed = for_each_match(demos, player, |path, m, only| {
+        let all = stats::compute(m, |_, s| side.is_none_or(|wanted| wanted == s));
         let mut order: Vec<usize> =
             (0..all.len()).filter(|&p| only.map_or(all[p].rounds > 0, |o| o == p)).collect();
         order.sort_by(|&a, &b| all[b].adr().total_cmp(&all[a].adr()));
         if json {
-            let rows: Vec<Row> = order.iter().map(|&p| row(&m, p, &all[p])).collect();
-            output.push(
-                serde_json::json!({ "map": m.map, "rounds": m.rounds.len(), "players": rows }),
-            );
+            let rows: Vec<Row> = order.iter().map(|&p| row(m, p, &all[p])).collect();
+            let rounds = m.rounds.len();
+            let file = file_name(path);
+            let out = json!({ "file": file, "map": m.map, "rounds": rounds, "players": rows });
+            (out, String::new())
         } else {
-            print_table(&m, &order, &all);
+            (Json::Null, table(m, &order, &all))
         }
-    }
+    })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&output)?);
+        let all: Vec<Json> = computed.into_iter().map(|(json, _)| json).collect();
+        println!("{}", serde_json::to_string_pretty(&all)?);
+    } else {
+        for (_, table) in computed {
+            println!("{table}");
+        }
     }
     Ok(())
 }
@@ -54,17 +58,18 @@ fn row<'a>(m: &'a Match, player: usize, stats: &'a Stats) -> Row<'a> {
     }
 }
 
-fn print_table(m: &Match, order: &[usize], all: &[Stats]) {
+fn table(m: &Match, order: &[usize], all: &[Stats]) -> String {
+    let mut out = String::new();
     let won = |side| m.rounds.iter().filter(|r| r.winner == Some(side)).count();
-    println!(
-        "{}  {} rounds ({} won by T, {} by CT)",
+    out += &format!(
+        "{}  {} rounds ({} won by T, {} by CT)\n",
         m.map,
         m.rounds.len(),
         won(Side::T),
         won(Side::Ct)
     );
-    println!(
-        "{:<20} {:>3} {:>3} {:>3} {:>6} {:>5} {:>4} {:>9} {:>6} {:>6} {:>8} {:>5}",
+    out += &format!(
+        "{:<20} {:>3} {:>3} {:>3} {:>6} {:>5} {:>4} {:>9} {:>6} {:>6} {:>8} {:>5}\n",
         "player",
         "K",
         "D",
@@ -80,8 +85,8 @@ fn print_table(m: &Match, order: &[usize], all: &[Stats]) {
     );
     for &p in order {
         let s = &all[p];
-        println!(
-            "{:<20} {:>3} {:>3} {:>3} {:>6.1} {:>4.0}% {:>3.0}% {:>9} {:>6} {:>6} {:>8} {:>5}",
+        out += &format!(
+            "{:<20} {:>3} {:>3} {:>3} {:>6.1} {:>4.0}% {:>3.0}% {:>9} {:>6} {:>6} {:>8} {:>5}\n",
             m.players[p].name.chars().take(20).collect::<String>(),
             s.kills,
             s.deaths,
@@ -96,4 +101,5 @@ fn print_table(m: &Match, order: &[usize], all: &[Stats]) {
             s.utility_damage,
         );
     }
+    out
 }

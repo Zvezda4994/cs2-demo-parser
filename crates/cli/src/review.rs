@@ -1,57 +1,72 @@
 //! The `review` command.
 
-use crate::matches::{find_player, load};
+use crate::files::{file_name, for_each_match};
 use crate::AnyResult;
 use demo_analysis::review::{rank, review, Death, Mistake, Review};
-use demo_analysis::Match;
 use serde_json::json;
 use std::path::PathBuf;
 
+/// The reviews of one demo.
+struct Reviewed {
+    file: String,
+    /// Player names, for JSON, where players are numbers.
+    players: Vec<String>,
+    mine: Review,
+    others: Vec<Review>,
+}
+
 pub fn run(demos: &[PathBuf], who: &str, json: bool, all_deaths: bool) -> AnyResult {
-    let mut mine: Vec<Review> = Vec::new();
-    let mut others: Vec<Review> = Vec::new();
-    let mut matches: Vec<Match> = Vec::new();
-    for demo in demos {
-        let mut m = load(demo)?;
-        let me = find_player(&m, who)?;
-        mine.push(review(&m, me));
-        others.extend((0..m.players.len()).filter(|&p| p != me).map(|p| review(&m, p)));
-        // The tick records are large and not needed for printing.
-        m.ticks.clear();
-        matches.push(m);
+    let reviewed = for_each_match(demos, Some(who), |path, m, me| {
+        let me = me.unwrap_or(0);
+        Reviewed {
+            file: file_name(path),
+            players: m.players.iter().map(|p| p.name.clone()).collect(),
+            mine: review(m, me),
+            others: (0..m.players.len()).filter(|&p| p != me).map(|p| review(m, p)).collect(),
+        }
+    })?;
+    let mut files = Vec::new();
+    let (mut players, mut mine, mut others) = (Vec::new(), Vec::new(), Vec::new());
+    for r in reviewed {
+        files.push(r.file);
+        players.push(r.players);
+        mine.push(r.mine);
+        others.extend(r.others);
     }
     let ranking = rank(&mine, &others);
     if json {
-        let names: Vec<Vec<&str>> =
-            matches.iter().map(|m| m.players.iter().map(|p| p.name.as_str()).collect()).collect();
-        let out = json!({ "ranking": ranking, "matches": mine, "players": names });
+        let out =
+            json!({ "ranking": ranking, "files": files, "matches": mine, "players": players });
         println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
     for (i, r) in mine.iter().enumerate() {
-        print_match(i, demos.len(), r, all_deaths);
+        print_match(i, &files, r, all_deaths);
     }
     print_ranking(&ranking, &mine);
     Ok(())
 }
 
 pub fn run_everyone(demos: &[PathBuf]) -> AnyResult {
-    let mut reviews: Vec<Review> = Vec::new();
-    for demo in demos {
-        let m = load(demo)?;
-        reviews.extend((0..m.players.len()).map(|p| review(&m, p)));
-    }
+    let reviews: Vec<Review> = for_each_match(demos, None, |_, m, _| {
+        (0..m.players.len()).map(|p| review(m, p)).collect::<Vec<_>>()
+    })?
+    .into_iter()
+    .flatten()
+    .collect();
     println!("{}", serde_json::to_string_pretty(&reviews)?);
     Ok(())
 }
 
-fn print_match(index: usize, count: usize, r: &Review, all_deaths: bool) {
+fn print_match(index: usize, files: &[String], r: &Review, all_deaths: bool) {
     println!(
-        "==== Match {} of {count}: {}, {} rounds, {} deaths\n",
+        "==== Match {} of {}: {}, {} rounds, {} deaths\n     {}\n",
         index + 1,
+        files.len(),
         r.map,
         r.rounds,
-        r.deaths.len()
+        r.deaths.len(),
+        files[index]
     );
     for d in &r.deaths {
         if all_deaths || !d.flags.is_empty() {

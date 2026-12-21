@@ -543,6 +543,16 @@ def compare_review(parser, demo, report):
                                ticks=sorted({k["tick"] - 1 for k in kills}))
     state = {(r["tick"], str(r["steamid"])): r for r in table.to_dict("records") if r["is_alive"]}
     deaths = parser.parse_event("player_death").to_dict("records")
+    # The last grenade of a kind stays in the oracle's inventory for a moment
+    # after it was thrown. Then the count is the same as right before the throw.
+    names = {"weapon_flashbang": "Flashbang", "weapon_smokegrenade": "Smoke Grenade",
+             "weapon_hegrenade": "High Explosive Grenade", "weapon_molotov": "Molotov",
+             "weapon_incgrenade": "Incendiary Grenade"}
+    throws = [(e["user_steamid"], names[e["weapon"]], e["tick"])
+              for e in parser.parse_event("weapon_fire").to_dict("records")
+              if e["weapon"] in names]
+    table = parser.parse_ticks(["inventory"], ticks=sorted({t - 1 for _, _, t in throws}))
+    held = {(r["tick"], str(r["steamid"])): r["inventory"] for r in table.to_dict("records")}
 
     theirs = {}
     for k in kills:
@@ -557,9 +567,11 @@ def compare_review(parser, demo, report):
         killer = ids[k["attacker"]]
         traded = any(d["user_steamid"] == killer and tick <= d["tick"] <= min(tick + 320, end)
                      and d["attacker_steamid"] not in (None, killer) for d in deaths)
-        grenades = [i for i in me["inventory"] if i in (
-            "Flashbang", "Smoke Grenade", "High Explosive Grenade", "Molotov",
-            "Incendiary Grenade")]
+        grenades = [i for i in me["inventory"] if i in names.values()]
+        for player, name, thrown in throws:
+            if player == victim and tick - 64 < thrown < tick and name in grenades:
+                if grenades.count(name) == held[(thrown - 1, player)].count(name):
+                    grenades.remove(name)
         time = (tick - match["rounds"][k["round"]]["freeze_end_tick"]) / 64
         flags = set()
         if near and not traded:

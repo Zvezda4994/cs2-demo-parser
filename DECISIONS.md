@@ -110,9 +110,9 @@ the scoreboard showed it.
 All thresholds are constants with a comment at the top of
 `crates/analysis/src/review/rules.rs`. Where they come from:
 
-- Far from teammates is more than 1000 units. In the development demos (574
-  deaths, all ten players) 40% of the deaths with a teammate within 450 units were
-  traded, 18% between 450 and 1000, and 7% beyond that.
+- Far from teammates is more than 1000 units. In the development demos (498 deaths
+  with a teammate alive, all ten players) 39% of the deaths with a teammate within
+  450 units were traded, 18% between 450 and 1000, and 6% beyond that.
 - Shooting while moving uses the number that the game itself sends with every
   bullet: how much of the inaccuracy comes from movement. The rule asks for more
   than half. No speed limit per weapon was needed.

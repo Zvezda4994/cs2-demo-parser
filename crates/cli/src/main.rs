@@ -1,5 +1,6 @@
 //! Command line tool: `cs2demo <command> <demo>`.
 
+mod files;
 mod matches;
 mod raw;
 mod review;

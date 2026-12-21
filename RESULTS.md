@@ -1,0 +1,74 @@
+# Results
+
+I had four demos: three on Mirage that I developed on (dev1 to dev3) and one on
+Overpass that I kept back (holdout). They are all matchmaking demos of recent builds,
+so this says nothing about older builds or tournament demos.
+
+## The held-out demo
+
+I ran it once with commit `35005d8`, after all rules and thresholds were fixed. What
+I had seen of it before: when I set up the oracle on the first day I printed the map,
+the build and the number of kills and rounds for all four files.
+
+| compared with demoparser2 | values | different |
+| --- | ---: | ---: |
+| entity fields (every 16th tick) | 4,275,040 | 0 |
+| values in game events | 92,993 | 0 |
+| number of events by type | 14,923 | 0, see below |
+| rounds and economy | 744 | 0 |
+| shots | 2,731 | 0 |
+| tick records (every 16th tick) | 1,682,725 | 0 |
+| stats against the in-game scoreboard | 60 | 0 |
+| stats against a second implementation | 80 | 0 |
+| review rules, worked out again | 880 | **1** |
+
+So the parser needed no change for a map it had never seen. The comparison as a whole
+**failed on the first run** because of one death where the oracle side said "died with
+two grenades" and mine said one. The player had thrown a molotov 14 ticks before
+dying. demoparser2 keeps the last grenade of a kind in the inventory for a moment
+after the throw. My output was right and the script was wrong, so I changed the
+script, not the parser: if the count is still the same as right before the throw, one
+is taken off. My first try at that was wrong for players with two flashes, which dev2
+showed. With the final version all four demos pass.
+
+## All demos
+
+`python scripts/compare_oracle.py dev1 dev2 dev3 holdout --every 16`
+
+| | dev1 | dev2 | dev3 | holdout |
+| --- | ---: | ---: | ---: | ---: |
+| entity fields | 4,837,800 | 4,886,640 | 5,376,360 | 4,275,040 |
+| event values | 163,769 | 107,073 | 115,295 | 92,993 |
+| tick values | 1,975,300 | 2,020,000 | 2,100,400 | 1,682,725 |
+| different | 0 | 0 | 0 | 0 |
+
+Two differences are known and not counted, because I think the oracle is wrong:
+
+- demoparser2 returns every `round_officially_ended` event twice. The script checks
+  that it is exactly that: the same ticks, two of each.
+- demoparser2 lists `player_connect` as an event but returns no rows for it.
+
+Where I don't have an oracle: the bits of an entity update have to be used up exactly.
+A field that is read with the wrong size makes that fail, and it doesn't fail in any of
+the four demos.
+
+## Do the numbers behind the review hold up?
+
+Share of deaths that were traded, by distance to the nearest teammate:
+
+| | under 450 units | 450 to 1000 | over 1000 |
+| --- | ---: | ---: | ---: |
+| dev (498 deaths with a teammate alive) | 39% | 18% | 6% |
+| holdout (157 deaths) | 36% | 13% | 7% |
+
+The same picture on a different map, so the 1000 unit limit looks reasonable.
+
+The win chance formula is weaker. Its log loss on the holdout is 0.554. A coin flip
+has 0.693, and on the demos it was fitted on it had 0.478. T won 16 of 24 rounds on
+that map and the formula doesn't know about maps. I only use it to rank mistakes.
+
+## What is not checked
+
+- Repeeking, peeking while flashed, shooting while moving and poor buys have unit
+  tests, and I looked at some of their flags by hand. There is nothing to compare them with.
+- Whether following the suggestions wins more rounds. Four matches can't show that.
