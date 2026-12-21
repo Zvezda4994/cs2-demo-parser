@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+demo-analysis = { path = "../analysis" }
 demo-parser = { path = "../parser" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [lints]

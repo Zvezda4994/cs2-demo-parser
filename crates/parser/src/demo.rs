@@ -31,7 +31,7 @@ pub trait Visitor {
         &[]
     }
 
-    fn entity(&mut self, state: &DemoState, index: usize, change: EntityChange) {}
+    fn entity(&mut self, state: &DemoState, change: &EntityChange) {}
 
     /// Called after all changes of one packet, which is once per recorded tick.
     fn packet_end(&mut self, state: &DemoState) {}
@@ -61,7 +61,7 @@ pub struct DemoParser<'a> {
     baselines: Baselines,
     event_types: EventTypes,
     // Buffers that are used again for each packet.
-    changes: Vec<(usize, EntityChange)>,
+    changes: Vec<EntityChange>,
     held_back: Vec<HeldBack>,
 }
 
@@ -273,8 +273,8 @@ impl<'a> DemoParser<'a> {
             class_id_bits: self.class_id_bits,
         };
         self.state.entities.apply(msg, &ctx, &mut self.baselines, &mut self.changes)?;
-        for &(index, change) in &self.changes {
-            visitor.entity(&self.state, index, change);
+        for change in &self.changes {
+            visitor.entity(&self.state, change);
         }
         Ok(())
     }

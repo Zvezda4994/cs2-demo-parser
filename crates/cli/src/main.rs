@@ -1,5 +1,6 @@
 //! Command line tool: `cs2demo <command> <demo>`.
 
+mod matches;
 mod raw;
 
 use clap::{Parser, Subcommand};
@@ -9,7 +10,7 @@ use std::process::ExitCode;
 type AnyResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Parser)]
-#[command(name = "cs2demo", about = "Parse and review Counter-Strike 2 demos")]
+#[command(name = "cs2demo", version, about = "Parse and review Counter-Strike 2 demos")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -36,6 +37,22 @@ enum Command {
         #[arg(required = true)]
         fields: Vec<String>,
     },
+    /// Print the match as JSON: players, rounds, economy, kills, damage, shots, grenades
+    Match {
+        demo: PathBuf,
+        /// Only things that this player (name or Steam ID) was part of
+        #[arg(long)]
+        player: Option<String>,
+    },
+    /// Print the record of every tick as CSV: position, angles, velocity, health, money...
+    Ticks {
+        demo: PathBuf,
+        #[arg(long)]
+        player: Option<String>,
+        /// Only every Nth tick
+        #[arg(long, default_value_t = 1)]
+        every: i32,
+    },
 }
 
 fn run(cli: Cli) -> AnyResult {
@@ -43,6 +60,10 @@ fn run(cli: Cli) -> AnyResult {
         Command::Info { demo } => raw::info(&demo),
         Command::Events { demo, name } => raw::events(&demo, &name),
         Command::Props { demo, every, fields } => raw::props(&demo, every, &fields),
+        Command::Match { demo, player } => matches::print_match(&demo, player.as_deref()),
+        Command::Ticks { demo, player, every } => {
+            matches::print_ticks(&demo, player.as_deref(), every)
+        }
     }
 }
 

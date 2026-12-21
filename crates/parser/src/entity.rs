@@ -117,12 +117,13 @@ pub struct Class {
     pub serializer: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum EntityChange {
-    Created,
-    Updated,
-    /// The entity is gone. It can still be read during the callback.
-    Deleted,
+    Created(usize),
+    Updated(usize),
+    /// The entity as it was before it was deleted. Its index may already belong
+    /// to a new entity.
+    Deleted(Box<Entity>),
 }
 
 /// The default state of each class, sent in the `instancebaseline` table.
@@ -192,7 +193,7 @@ impl Entities {
         msg: &CsvcMsgPacketEntities,
         ctx: &DecodeContext,
         baselines: &mut Baselines,
-        changes: &mut Vec<(usize, EntityChange)>,
+        changes: &mut Vec<EntityChange>,
     ) -> Result<()> {
         let mut r = BitReader::new(msg.entity_data());
         let has_visibility_bits = msg.has_pvs_vis_bits_deprecated() > 0;
@@ -215,13 +216,14 @@ impl Entities {
                     // "Leaves" without "deleted" only happens when an entity is
                     // out of view of a player. GOTV sees everything.
                     if deleted {
-                        self.slots[index] = None;
-                        changes.push((index, EntityChange::Deleted));
+                        if let Some(entity) = self.slots[index].take() {
+                            changes.push(EntityChange::Deleted(Box::new(entity)));
+                        }
                     }
                 }
                 (false, true) => {
                     self.create(index, &mut r, msg, ctx, baselines)?;
-                    changes.push((index, EntityChange::Created));
+                    changes.push(EntityChange::Created(index));
                 }
                 (false, false) => {
                     if has_visibility_bits && r.bits(2)? & 1 != 0 {
@@ -233,7 +235,7 @@ impl Entities {
                     })?;
                     let serializer = class(ctx, entity.class_id)?.serializer;
                     read_fields(&mut entity.root, serializer, ctx.schema, &mut r, paths)?;
-                    changes.push((index, EntityChange::Updated));
+                    changes.push(EntityChange::Updated(index));
                 }
             }
         }

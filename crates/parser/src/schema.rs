@@ -18,6 +18,9 @@ pub enum Decoder {
     Bool,
     Unsigned,
     Signed,
+    /// An unsigned varint that is one higher than the value, so that -1, which
+    /// often means "none", is sent as 0.
+    MinusOne,
     /// Exactly 8 bits.
     Fixed8,
     SignedFixed8,
@@ -70,6 +73,7 @@ impl Decoder {
             Decoder::Bool => Value::Bool(r.bool()?),
             Decoder::Unsigned => Value::U64(r.varint()?),
             Decoder::Signed => Value::I64(r.signed_varint()?),
+            Decoder::MinusOne => Value::I64((r.varint()? as i64).wrapping_sub(1)),
             Decoder::Fixed8 => Value::U64(r.bits(8)?.into()),
             Decoder::SignedFixed8 => Value::I64((r.bits(8)? as i8).into()),
             Decoder::Fixed64 => Value::U64(r.fixed64()?),
@@ -238,6 +242,9 @@ impl Encoding<'_> {
             "fixed8" => return Decoder::Fixed8,
             "fixed64" => return Decoder::Fixed64,
             _ => {}
+        }
+        if self.writer == "minusone" {
+            return Decoder::MinusOne;
         }
         match base {
             "bool" => Decoder::Bool,

@@ -53,3 +53,34 @@ I hold events back until the entities are updated, so an event handler always
 sees the end of the tick. The one thing to watch: a player who dies has health 0
 in the `player_death` handler. For the state before a death I use the tick
 before.
+
+## 7. Only living players have per-tick records
+
+`Match::ticks` has a record per player per tick while they are alive. A dead
+player has no position that means anything, and leaving them out saves about a
+third of the memory. Money and equipment per round are stored in the round.
+
+## 8. Damage is health that was really lost
+
+The `player_hurt` event reports the damage of the bullet. That can be more than
+the victim had left, and it is rounded down. I subtract the health after the hit
+from the health before it. This gives exactly the damage number of the in-game
+scoreboard for every player in all development demos, which the oracle script
+checks. `demoparser2` has no such number, so here the game itself is the oracle.
+
+## 9. Start money
+
+The game has a field for the money at the start of a round, but at the start of
+overtime it keeps an old value while the real money is reset to 10000. I use the
+real money at the first tick of the round.
+
+## 10. When a round starts and ends
+
+A round starts when the freeze time begins and nobody has won yet. It is decided
+when the game rules entity names a winner. It lasts until the next freeze time,
+so a kill after the round is decided still belongs to that round, as it does on
+the in-game scoreboard.
+
+If the round counter goes back (a restart or a loaded backup), the rounds that
+are played again replace the old ones. None of my demos have this, so that part
+is only covered by a unit test.

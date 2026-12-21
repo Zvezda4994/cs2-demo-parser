@@ -51,6 +51,7 @@ FIELDS = {
     f"{PAWN}.m_bInBombZone": None,
     f"{PAWN}.m_bSpotted": None,
     f"{PAWN}.m_iShotsFired": None,
+    f"{PAWN}.m_nWhichBombZone": None,
     f"{PAWN}.m_flVelocityModifier": None,
     f"{PAWN}.m_unCurrentEquipmentValue": None,
     f"{PAWN}.m_unRoundStartEquipmentValue": None,
@@ -143,9 +144,10 @@ def compare_events(parser, demo, report):
         mine[event["event"]].append(event)
     add_missing_steam_ids(mine)
     names = set(parser.list_game_events()) - MADE_UP_EVENTS
+    # One call for all events, because every call reads the whole demo again.
+    tables = {n: t.to_dict("records") for n, t in parser.parse_events(sorted(names)) if len(t)}
     for name in sorted(names | set(mine)):
-        table = parser.parse_event(name) if name in names else []
-        theirs = table.to_dict("records") if len(table) else []
+        theirs = tables.get(name, [])
         difference = abs(len(theirs) - len(mine[name]))
         example = f"mine {len(mine[name])}, oracle {len(theirs)}" if difference else ""
         explain = KNOWN_DIFFERENCES.get(name)
@@ -249,6 +251,162 @@ def compare_fields(parser, demo, every, report):
         report.add("field has values", field, 1, int(field in empty), "always empty in the oracle")
 
 
+# Column of my ticks output -> the oracle's name and the allowed difference.
+TICK_COLUMNS = {
+    "x": ("X", 0.002), "y": ("Y", 0.002), "z": ("Z", 0.002),
+    "pitch": ("pitch", 0.001), "yaw": ("yaw", 0.001),
+    "health": ("health", 0), "armor": ("armor_value", 0),
+    "helmet": ("has_helmet", 0), "defuser": ("has_defuser", 0),
+    "weapon_id": ("item_def_idx", 0), "ammo": ("active_weapon_ammo", 0),
+    "money": ("balance", 0), "equipment_value": ("current_equip_value", 0),
+    "scoped": ("is_scoped", 0), "walking": ("is_walking", 0),
+}
+INVENTORY = {
+    "flash": ["Flashbang"], "smoke": ["Smoke Grenade"], "he": ["High Explosive Grenade"],
+    "fire": ["Molotov", "Incendiary Grenade"], "decoy": ["Decoy Grenade"],
+    "has_bomb": ["C4 Explosive"],
+}
+END_REASONS = {
+    "t_killed": "elimination", "ct_killed": "elimination", "bomb_exploded": "bomb_exploded",
+    "bomb_defused": "bomb_defused", "time_ran_out": "time_ran_out",
+    "t_surrender": "surrender", "ct_surrender": "surrender",
+}
+
+
+def compare_match(parser, demo, every, report):
+    run = subprocess.run([BINARY, "match", demo], capture_output=True, check=True)
+    match = json.loads(run.stdout)
+    ids = [p["steam_id"] for p in match["players"]]
+    compare_rounds(parser, match, ids, report)
+    compare_shots(parser, match, ids, report)
+    compare_damage(parser, demo, match, ids, report)
+    compare_ticks(parser, demo, match, every, report)
+
+
+def compare_rounds(parser, match, ids, report):
+    mine = [(r["number"], r["end_tick"], r["winner"], r["reason"]) for r in match["rounds"]]
+    ends = parser.parse_event("round_end")
+    theirs = [(r["round"], r["tick"], r["winner"], END_REASONS.get(r["reason"], r["reason"]))
+              for r in ends.to_dict("records")]
+    wrong = [pair for pair in zip(mine, theirs) if pair[0] != pair[1]]
+    bad = len(wrong) + abs(len(mine) - len(theirs))
+    example = f"mine/oracle {wrong[:1]}, {len(mine)} and {len(theirs)} rounds" if bad else ""
+    report.add("rounds", "number, end, winner, reason", len(theirs), bad, example)
+
+    # Not start_balance: when overtime resets the money to 10000, the game leaves
+    # that field at its old value. So take the money at the first tick instead.
+    columns = {"start_money": ("money", "start_tick"), "side": ("team_num", "freeze_end_tick"),
+               "equipment_value": ("CCSPlayerPawn.m_unFreezetimeEndEquipmentValue",
+                                   "freeze_end_tick")}
+    ticks = [r[k] for r in match["rounds"] for k in ("start_tick", "freeze_end_tick")]
+    table = parser.parse_ticks(["balance", "cash_spent_this_round", "team_num",
+                                columns["equipment_value"][0]], ticks=ticks)
+    table["money"] = table["balance"] + table["cash_spent_this_round"]
+    rows = {(r["tick"], str(r["steamid"])): r for r in table.to_dict("records")}
+    for name, (column, when) in columns.items():
+        total, bad, example = 0, 0, ""
+        for r in match["rounds"]:
+            for steam_id, player in zip(ids, r["players"]):
+                other = rows.get((r[when], steam_id))
+                if player is None or other is None:
+                    continue
+                value = {"T": 2, "CT": 3}[player[name]] if name == "side" else player[name]
+                total += 1
+                if not same(value, other[column]):
+                    bad += 1
+                    example = f"round {r['number']}: mine {value}, oracle {other[column]}"
+        report.add("round economy", name, total, bad, example)
+
+
+def compare_shots(parser, match, ids, report):
+    theirs = parser.parse_event("fire_bullets")
+    first = match["rounds"][0]["start_tick"]
+    theirs = theirs[theirs["tick"] >= first]
+
+    mine = sorted((s["tick"], ids[s["player"]], *s["angles"], s["inaccuracy"])
+                  for s in match["shots"])
+    others = sorted(zip(theirs["tick"], theirs["user_steamid"].astype(str), theirs["angles_x"],
+                        theirs["angles_y"], theirs["inaccuracy"]))
+    bad = [a for a, b in zip(mine, others)
+           if a[:2] != b[:2] or not all(same(x, y) for x, y in zip(a[2:], b[2:]))]
+    wrong = len(bad) + abs(len(mine) - len(others))
+    report.add("shots", "tick, player, angles, inaccuracy", len(others), wrong,
+               f"tick {bad[0][0]}" if bad else "")
+
+
+def compare_damage(parser, demo, match, ids, report):
+    """The oracle has no capped damage, but the game keeps its own total for the
+    scoreboard. So this checks my numbers against the game."""
+    field = "CCSPlayerController.CCSPlayerController_ActionTrackingServices.m_iDamage"
+    last = match["rounds"][-1]["last_tick"]
+    # Look a little earlier for players who left before the end.
+    table = parser.parse_ticks([field], ticks=list(range(last - 64 * 30, last + 1, 64)))
+    game = table.groupby("steamid")[field].max()
+    dealt = Counter()
+    for d in match["damage"]:
+        if d["attacker"] is not None and not d["friendly"]:
+            dealt[ids[d["attacker"]]] += d["health"]
+    bad, example = 0, ""
+    for steam_id, value in game.items():
+        if dealt[str(steam_id)] != value:
+            bad += 1
+            example += f"mine {dealt[str(steam_id)]}, game {value}; "
+    report.add("damage", "match total per player", len(game), bad, example)
+
+
+def compare_ticks(parser, demo, match, every, report):
+    import io
+
+    import pandas as pd
+
+    run = subprocess.run([BINARY, "ticks", demo, "--every", str(every)],
+                         capture_output=True, check=True)
+    mine = pd.read_csv(io.BytesIO(run.stdout), dtype={"steam_id": str}, keep_default_na=False)
+    ticks = sorted(int(t) for t in mine["tick"].unique())
+    wanted = [c for c, _ in TICK_COLUMNS.values()]
+    theirs = parser.parse_ticks([*wanted, "last_place_name", "is_alive", "inventory", "team_num"],
+                                ticks=ticks)
+    theirs["steam_id"] = theirs["steamid"].astype(str)
+    alive = theirs[theirs["is_alive"].fillna(False).astype(bool) & theirs["team_num"].isin([2, 3])
+                   & (theirs["health"] > 0)]
+    both = mine.merge(alive, on=["tick", "steam_id"], how="outer", indicator=True,
+                      suffixes=("", "_oracle"))
+    lonely = both[both["_merge"] != "both"]
+    report.add("tick rows", "alive players", len(alive), len(lonely),
+               str(lonely["_merge"].value_counts().to_dict()) if len(lonely) else "")
+    both = both[both["_merge"] == "both"]
+
+    def check(name, bad):
+        example = f"tick {int(both.loc[bad, 'tick'].iloc[0])}" if bad.any() else ""
+        report.add("tick values", name, len(both), int(bad.sum()), example)
+
+    for column, (oracle, allowed) in TICK_COLUMNS.items():
+        other = column + "_oracle" if oracle == column else oracle
+        a, b = both[column].astype(float), both[other].astype(float)
+        check(column, ~(((a - b).abs() <= allowed) | (b.isna() & (a == 0))))
+    check("place", both["place"] != both["last_place_name"].fillna(""))
+    throws = {(match["players"][g["player"]]["steam_id"], g["kind"], tick)
+              for g in match["grenades"] for tick in range(g["throw_tick"], g["throw_tick"] + 64)}
+    for column, items in INVENTORY.items():
+        counts = both["inventory"].map(lambda inv: sum(i in items for i in inv))
+        # After a throw the empty weapon stays in the inventory for a moment. I
+        # count ammo, so I am one lower. This accepts that only if the player
+        # threw a grenade of this kind less than a second ago.
+        thrown = [(i, column, t) in throws for i, t in zip(both["steam_id"], both["tick"])]
+        just_thrown = pd.Series(thrown, index=both.index) & (both[column] + 1 == counts)
+        check(column, (both[column] != counts) & ~just_thrown)
+
+    # The oracle has no velocity, so work it out from its positions.
+    before = parser.parse_ticks(["X", "Y", "Z"], ticks=[t - 1 for t in ticks])
+    before["tick"] += 1
+    before["steam_id"] = before["steamid"].astype(str)
+    both = both.merge(before[["tick", "steam_id", "X", "Y", "Z"]], on=["tick", "steam_id"],
+                      suffixes=("", "_before"))
+    for axis in "XYZ":
+        speed = (both[axis].astype(float) - both[axis + "_before"].astype(float)) * 64
+        check("vel_" + axis.lower(), (both["vel_" + axis.lower()] - speed).abs() > 0.1)
+
+
 def compare(what, path, every):
     from demoparser2 import DemoParser
 
@@ -256,6 +414,8 @@ def compare(what, path, every):
     report = Report()
     if what == "events":
         compare_events(parser, path, report)
+    elif what == "match":
+        compare_match(parser, path, every, report)
     else:
         compare_fields(parser, path, every, report)
     return report.rows
@@ -298,7 +458,7 @@ def main():
     failed = False
     with ProcessPoolExecutor(max_workers=free_workers()) as pool:
         jobs = [
-            (name, [pool.submit(compare, what, path, args.every) for what in ("fields", "events")])
+            (name, [pool.submit(compare, what, path, args.every) for what in ("fields", "events", "match")])
             for name, path in paths.items()
         ]
         for name, parts in jobs:
