@@ -7,9 +7,9 @@ use crate::proto::{CsvcMsgCreateStringTable, CsvcMsgUpdateStringTable};
 
 /// How many earlier keys a new key can borrow its start from.
 const HISTORY: usize = 32;
-/// Limits against broken input. Real tables have a few thousand entries.
-const MAX_INDEX: usize = 1 << 18;
-const MAX_TABLES: usize = 1024;
+/// Limits against broken input. My demos have 12 tables with up to 69 entries.
+const MAX_INDEX: usize = 1 << 15;
+const MAX_TABLES: usize = 64;
 
 const FLAG_VALUES_MAY_BE_COMPRESSED: i32 = 1;
 

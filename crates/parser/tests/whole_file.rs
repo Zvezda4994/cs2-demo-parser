@@ -1,6 +1,13 @@
 //! Parses a made-up demo from the first byte to the last.
 
-use demo_parser::{DemoParser, DemoState, EntityChange, GameEvent, Value, Visitor};
+#![allow(clippy::panic)]
+
+use demo_parser::proto::{CsvcMsgServerInfo, SvcMessages};
+use demo_parser::{
+    DemoParser, DemoState, EntityChange, FieldPath, GameEvent, ParseError, Value, Visitor,
+};
+use prost::Message;
+use test_demo::writer::*;
 
 #[derive(Default)]
 struct Log {
@@ -57,5 +64,66 @@ fn whole_file() -> demo_parser::Result<()> {
     assert_eq!(get("m_pWeaponServices.m_iAmmo.15"), Some(Value::U64(1)));
     assert_eq!(get("m_pWeaponServices.m_iAmmo.13"), None);
     assert_eq!(get("m_angEyeAngles"), Some(Value::Vec3([0.0, 90.0, 0.0])));
+    Ok(())
+}
+
+/// Found by the fuzz test: a tick near the largest number made sums overflow.
+#[test]
+fn impossible_ticks_are_errors() {
+    for (tick, fine) in [(5, true), (-1, true), (-2, false), (i32::MAX, false)] {
+        let mut file = DemoWriter::default();
+        file.packet(tick, &[]);
+        let data = file.finish();
+        let result = DemoParser::new(&data).and_then(|mut p| p.run(&mut Log::default()));
+        assert_eq!(result.is_ok(), fine, "{tick}");
+    }
+}
+
+/// Also found by the fuzz test: a tiny tick interval made 5 seconds overflow.
+#[test]
+fn impossible_tick_rates_are_errors() {
+    let id = SvcMessages::SvcServerInfo as i32;
+    for (interval, fine) in [(1.0 / 64.0, true), (1e-30, false), (0.0, false), (f32::NAN, false)] {
+        let info = CsvcMsgServerInfo { tick_interval: Some(interval), ..Default::default() };
+        let mut file = DemoWriter::default();
+        file.packet(0, &[(id, info.encode_to_vec())]);
+        let data = file.finish();
+        let result = DemoParser::new(&data).and_then(|mut p| p.run(&mut Log::default()));
+        assert_eq!(result.is_ok(), fine, "{interval}");
+    }
+}
+
+/// Every entity asks for element 16383 of a list, which is only a few bytes in the
+/// file but 16384 values in memory.
+#[test]
+fn small_files_can_not_use_up_the_memory() -> demo_parser::Result<()> {
+    let list = [field("m_list", "CNetworkUtlVectorBase< uint32 >")];
+    let tables = send_tables(&[("CBomb", &list)]);
+    let path = |i| FieldPath::new(&[0, i]).into_iter();
+    let bomb = |entities: usize| {
+        let updates: Vec<EntityUpdate> = (0..entities)
+            .map(|i| {
+                let fields = path(16383).map(|p| (p, Val::Unsigned(1))).collect();
+                (i, Change::Create { class: 0, serial: 1 }, fields)
+            })
+            .collect();
+        let info = CsvcMsgServerInfo { max_classes: Some(1), ..Default::default() };
+        let mut file = DemoWriter::default();
+        file.send_tables(&tables);
+        file.class_info(&["CBomb"]);
+        let messages = [
+            (SvcMessages::SvcServerInfo as i32, info.encode_to_vec()),
+            (SvcMessages::SvcPacketEntities as i32, packet_entities(&updates, 1).encode_to_vec()),
+        ];
+        file.packet(0, &messages);
+        file.finish()
+    };
+    let run = |data: &[u8]| DemoParser::new(data)?.run(&mut Log::default());
+
+    run(&bomb(10))?;
+    let data = bomb(10_000);
+    assert!(data.len() < 200_000, "{}", data.len());
+    let Err(ParseError::AtTick { source, .. }) = run(&data) else { panic!("no error") };
+    assert!(matches!(*source, ParseError::TooLarge(..)), "{source}");
     Ok(())
 }

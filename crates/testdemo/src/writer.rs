@@ -214,13 +214,17 @@ impl Default for DemoWriter {
 
 impl DemoWriter {
     pub fn frame(&mut self, command: EDemoCommands, tick: i32, body: &[u8]) {
+        self.frame_raw(command as i32, tick, body);
+    }
+
+    pub fn frame_raw(&mut self, command: i32, tick: i32, body: &[u8]) {
         let packed = snap::raw::Encoder::new().compress_vec(body).unwrap_or_default();
         // Like the game: compress only if it helps.
         let smaller = !packed.is_empty() && packed.len() < body.len();
         let (flag, body) =
             if smaller { (EDemoCommands::DemIsCompressed as u64, &packed[..]) } else { (0, body) };
         let mut w = BitWriter::default();
-        w.varint(command as u64 | flag);
+        w.varint(u64::from(command as u32) | flag);
         w.varint((tick as u32).into());
         w.varint(body.len() as u64);
         self.out.extend(w.finish());

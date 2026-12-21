@@ -12,8 +12,12 @@ use std::collections::HashMap;
 const INDEX_BITS: u32 = 14;
 const MAX_ENTITIES: usize = 1 << INDEX_BITS;
 const SERIAL_BITS: u32 = 17;
-/// Longest networked array I accept, so that a broken path can't use up memory.
+/// Limits, so that a broken file can't use up the memory. A path of a few bits can
+/// say "element 16000". In my demos an entity has up to 3,221 nodes, and all
+/// entities together have about 70,000.
 const MAX_ARRAY: usize = 1 << 14;
+const MAX_ENTITY_NODES: usize = 1 << 16;
+const MAX_NODES: usize = 1 << 21;
 
 /// One node in the tree of field values of an entity. A node can have a value
 /// and children, for example the length of a vector and its elements.
@@ -24,15 +28,34 @@ pub struct Node {
 }
 
 impl Node {
-    fn child(&mut self, index: i32) -> Result<&mut Node> {
+    /// The child at an index, created if it isn't there. `count` is the number of
+    /// nodes in the whole tree.
+    fn child(&mut self, index: i32, count: &mut usize) -> Result<&mut Node> {
         let index = usize::try_from(index).unwrap_or(usize::MAX);
         if index >= MAX_ARRAY {
             return Err(ParseError::malformed("field path", "index out of range"));
         }
         if index >= self.children.len() {
+            *count += index + 1 - self.children.len();
+            if *count > MAX_ENTITY_NODES {
+                return Err(ParseError::TooLarge("number of values in an entity", *count as u64));
+            }
             self.children.resize_with(index + 1, Node::default);
         }
         Ok(&mut self.children[index])
+    }
+
+    /// Drops the children from `len` on.
+    fn truncate(&mut self, len: usize, count: &mut usize) {
+        if len < self.children.len() {
+            *count -= self.children[len..].iter().map(Node::size).sum::<usize>();
+            self.children.truncate(len);
+        }
+    }
+
+    /// Number of nodes in this tree, with this one.
+    fn size(&self) -> usize {
+        1 + self.children.iter().map(Node::size).sum::<usize>()
     }
 
     fn get(&self, path: &FieldPath) -> Option<&Node> {
@@ -45,22 +68,33 @@ pub struct Entity {
     pub index: usize,
     pub serial: u32,
     pub class_id: usize,
+    tree: Tree,
+}
+
+/// The values of an entity and how many nodes they have.
+#[derive(Debug, Clone, Default)]
+struct Tree {
     root: Node,
+    count: usize,
 }
 
 impl Entity {
     pub fn get(&self, path: &FieldPath) -> Option<&Value> {
-        self.root.get(path)?.value.as_ref()
+        self.tree.root.get(path)?.value.as_ref()
     }
 
     /// The elements of an array field.
     pub fn list(&self, path: &FieldPath) -> impl Iterator<Item = Option<&Value>> {
-        self.root.get(path).into_iter().flat_map(|n| n.children.iter().map(|c| c.value.as_ref()))
+        self.tree
+            .root
+            .get(path)
+            .into_iter()
+            .flat_map(|n| n.children.iter().map(|c| c.value.as_ref()))
     }
 
     /// Calls `f` with the name and value of every field that has a value.
     pub fn for_each(&self, schema: &Schema, serializer: usize, f: &mut impl FnMut(&str, &Value)) {
-        visit(&self.root, schema, serializer, &mut String::new(), f);
+        visit(&self.tree.root, schema, serializer, &mut String::new(), f);
     }
 }
 
@@ -132,7 +166,9 @@ pub struct Baselines {
     /// Key: class id and, if the table key had one, the baseline number.
     raw: HashMap<(usize, i32), Vec<u8>>,
     /// Decoded on first use. Most of the cost of creating an entity is here.
-    decoded: HashMap<(usize, i32), Node>,
+    decoded: HashMap<(usize, i32), Tree>,
+    /// Nodes in `decoded`.
+    nodes: usize,
 }
 
 impl Baselines {
@@ -144,7 +180,9 @@ impl Baselines {
         };
         if let (Ok(class), Ok(number)) = (class, number) {
             self.raw.insert((class, number), data.to_vec());
-            self.decoded.remove(&(class, number));
+            if let Some(old) = self.decoded.remove(&(class, number)) {
+                self.nodes -= old.count;
+            }
         }
     }
 }
@@ -152,13 +190,15 @@ impl Baselines {
 pub struct Entities {
     slots: Vec<Option<Entity>>,
     paths: Vec<FieldPath>,
+    /// Nodes in all entities.
+    nodes: usize,
 }
 
 impl Default for Entities {
     fn default() -> Self {
         let mut slots = Vec::new();
         slots.resize_with(MAX_ENTITIES, || None);
-        Entities { slots, paths: Vec::new() }
+        Entities { slots, paths: Vec::new(), nodes: 0 }
     }
 }
 
@@ -217,6 +257,7 @@ impl Entities {
                     // out of view of a player. GOTV sees everything.
                     if deleted {
                         if let Some(entity) = self.slots[index].take() {
+                            self.nodes -= entity.tree.count;
                             changes.push(EntityChange::Deleted(Box::new(entity)));
                         }
                     }
@@ -229,12 +270,19 @@ impl Entities {
                     if has_visibility_bits && r.bits(2)? & 1 != 0 {
                         continue;
                     }
-                    let Entities { slots, paths } = self;
+                    let Entities { slots, paths, nodes } = self;
                     let entity = slots[index].as_mut().ok_or_else(|| {
                         ParseError::malformed("entity update", format!("no entity {index}"))
                     })?;
                     let serializer = class(ctx, entity.class_id)?.serializer;
-                    read_fields(&mut entity.root, serializer, ctx.schema, &mut r, paths)?;
+                    // Take it out of the sum and put it back with the new count,
+                    // also if there was an error.
+                    *nodes -= entity.tree.count;
+                    let result =
+                        read_fields(&mut entity.tree, serializer, ctx.schema, &mut r, paths);
+                    *nodes += entity.tree.count;
+                    result?;
+                    check_nodes(*nodes)?;
                     changes.push(EntityChange::Updated(index));
                 }
             }
@@ -272,18 +320,29 @@ impl Entities {
             .map_or(0, |b| b.baseline_index());
         let key = (class_id, number);
         if !baselines.decoded.contains_key(&key) {
-            let mut root = Node::default();
+            let mut tree = Tree::default();
             if let Some(raw) = baselines.raw.get(&key) {
                 let mut r = BitReader::new(raw);
-                read_fields(&mut root, serializer, ctx.schema, &mut r, &mut self.paths)?;
+                read_fields(&mut tree, serializer, ctx.schema, &mut r, &mut self.paths)?;
             }
-            baselines.decoded.insert(key, root);
+            baselines.nodes += tree.count;
+            check_nodes(baselines.nodes)?;
+            baselines.decoded.insert(key, tree);
         }
-        let mut root = baselines.decoded.get(&key).cloned().unwrap_or_default();
-        read_fields(&mut root, serializer, ctx.schema, r, &mut self.paths)?;
-        self.slots[index] = Some(Entity { index, serial, class_id, root });
-        Ok(())
+        let mut tree = baselines.decoded.get(&key).cloned().unwrap_or_default();
+        read_fields(&mut tree, serializer, ctx.schema, r, &mut self.paths)?;
+        self.nodes += tree.count;
+        let old = self.slots[index].replace(Entity { index, serial, class_id, tree });
+        self.nodes -= old.map_or(0, |e| e.tree.count);
+        check_nodes(self.nodes)
     }
+}
+
+fn check_nodes(nodes: usize) -> Result<()> {
+    if nodes > MAX_NODES {
+        return Err(ParseError::TooLarge("number of values in all entities", nodes as u64));
+    }
+    Ok(())
 }
 
 /// The entity index in a handle, or None for the "no entity" handle.
@@ -299,7 +358,7 @@ fn class<'a>(ctx: &'a DecodeContext, id: usize) -> Result<&'a Class> {
 
 /// Reads a list of paths and then a value for each of them.
 fn read_fields(
-    root: &mut Node,
+    tree: &mut Tree,
     serializer: usize,
     schema: &Schema,
     r: &mut BitReader,
@@ -307,7 +366,7 @@ fn read_fields(
 ) -> Result<()> {
     read_field_paths(r, paths)?;
     for path in paths.iter() {
-        read_field(root, serializer, schema, r, path.parts())
+        read_field(tree, serializer, schema, r, path.parts())
             .map_err(|e| describe(e, schema, serializer, path))?;
     }
     Ok(())
@@ -321,13 +380,15 @@ fn describe(e: ParseError, schema: &Schema, serializer: usize, path: &FieldPath)
 
 /// Walks down the schema and the value tree at the same time, then decodes.
 fn read_field(
-    mut node: &mut Node,
+    tree: &mut Tree,
     mut serializer: usize,
     schema: &Schema,
     r: &mut BitReader,
     mut path: &[i32],
 ) -> Result<()> {
     let bad = |what: &str| ParseError::malformed("field path", what);
+    let Tree { root, count } = tree;
+    let mut node = root;
     loop {
         let [index, rest @ ..] = path else { return Err(bad("ends at a struct in a list")) };
         let field = schema
@@ -335,7 +396,7 @@ fn read_field(
             .get(serializer)
             .and_then(|s| s.fields.get(*index as usize))
             .ok_or_else(|| bad("no such field"))?;
-        node = node.child(*index)?;
+        node = node.child(*index, count)?;
 
         match (&field.shape, rest) {
             (Shape::Simple(decoder), []) => {
@@ -343,13 +404,13 @@ fn read_field(
                 return Ok(());
             }
             (Shape::FixedArray(decoder) | Shape::VariableArray(decoder), [i]) => {
-                node.child(*i)?.value = Some(decoder.read(r)?);
+                node.child(*i, count)?.value = Some(decoder.read(r)?);
                 return Ok(());
             }
             (Shape::VariableArray(_) | Shape::VariableTable { .. }, []) => {
                 let len = r.varint()?;
                 // If the list got shorter, the old elements are gone.
-                node.children.truncate(len.min(MAX_ARRAY as u64) as usize);
+                node.truncate(len.min(MAX_ARRAY as u64) as usize, count);
                 node.value = Some(Value::U64(len));
                 return Ok(());
             }
@@ -367,11 +428,12 @@ fn read_field(
                         }
                     };
                     if node.value != Some(Value::Table(actual)) {
-                        node.children.clear();
+                        node.truncate(0, count);
                         node.value = Some(Value::Table(actual));
                     }
                 } else {
-                    *node = Node::default();
+                    node.truncate(0, count);
+                    node.value = None;
                 }
                 return Ok(());
             }
@@ -383,7 +445,7 @@ fn read_field(
                 path = rest;
             }
             (Shape::VariableTable { serializer: element }, [i, rest @ ..]) => {
-                node = node.child(*i)?;
+                node = node.child(*i, count)?;
                 serializer = *element;
                 path = rest;
             }

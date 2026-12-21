@@ -4,7 +4,9 @@ use crate::model::*;
 use crate::weapon::{Grenade, Weapon};
 use demo_parser::entity::Entity;
 use demo_parser::proto::{CMsgTeFireBullets, ECsgoGameEvents};
-use demo_parser::{DemoParser, DemoState, EntityChange, FieldPath, GameEvent, Value, Visitor};
+use demo_parser::{
+    DemoParser, DemoState, EntityChange, FieldPath, GameEvent, ParseError, Value, Visitor,
+};
 use prost::Message;
 use std::collections::HashMap;
 
@@ -14,15 +16,28 @@ const SLOTS: usize = 64;
 const MAX_SPEED: f32 = 3500.0;
 /// `m_iAmmo` counts grenades at these indexes, in the order of `Grenade::ALL`.
 const GRENADE_AMMO: [usize; 5] = [14, 15, 13, 16, 17];
+/// Limit for the tick records of all players, about 500 MB. My longest demo has
+/// 1.4 million. An empty packet is only a few bytes, so without this a broken file
+/// could use up the memory.
+const MAX_ROWS: usize = 1 << 23;
 /// Bit of `m_fFlags` that says a player stands on something.
 const FL_ONGROUND: u64 = 1;
 
 /// Parses a demo. If the file is damaged, the match up to that point is returned
 /// together with the error.
-pub fn load(data: &[u8]) -> demo_parser::Result<(Match, Option<demo_parser::ParseError>)> {
+pub fn load(data: &[u8]) -> demo_parser::Result<(Match, Option<ParseError>)> {
     let mut parser = DemoParser::new(data)?;
     let mut collector = Collector::default();
-    let error = parser.run(&mut collector).err();
+    let error = loop {
+        match parser.step(&mut collector) {
+            Ok(true) if collector.rows > MAX_ROWS => {
+                break Some(ParseError::TooLarge("number of tick records", MAX_ROWS as u64));
+            }
+            Ok(true) => {}
+            Ok(false) => break None,
+            Err(e) => break Some(e),
+        }
+    };
     Ok((collector.finish(parser.state()), error))
 }
 
@@ -146,6 +161,8 @@ struct Collector {
 
     rules: Rules,
     buy_time: bool,
+    /// How many tick records were added.
+    rows: usize,
 }
 
 fn class_id(state: &DemoState, name: &str) -> Option<usize> {
@@ -456,6 +473,7 @@ impl Collector {
             }
         }
         rows.push(row);
+        self.rows += 1;
     }
 
     /// `player_hurt` names some weapons after the one they are a variant of, for

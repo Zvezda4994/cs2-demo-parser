@@ -112,6 +112,16 @@ five shapes:
 | Variable array | `CUtlVector< int >` | length                    | index               |
 | Variable table | vector of structs   | length                    | index, then field   |
 
+Some things here are not visible from the type name. I found them because the bits
+of an update did not add up, or the values were nonsense:
+
+- Encoder `fixed8` is 8 plain bits, signed if the type is `int8`.
+- A field also names the function that writes it. `minusone` sends value + 1, so that
+  -1 is short (`m_iClip1` for example). The simulation time functions send a number
+  of ticks instead of a float.
+- A fixed table can hold different types (`m_pGameRules` does). Then the present bit
+  is followed by a `ubitvar`: 0 is the declared type, n is alternative n - 1.
+
 ### Field paths
 
 An entity update does not send field names. It sends a list of paths into the
@@ -150,4 +160,18 @@ held out and only run once the parser is finished.
 ## Error handling
 
 Any input must give a result or an `Err`. No panics, no unbounded allocation
-from a size that the file claims, no unsafe code.
+from a size that the file claims, no unsafe code. If a demo is damaged in the middle,
+the match up to there is kept and the error is printed as a warning.
+
+Two kinds of checks:
+
+- Sizes: a size from the file is compared with the bytes that are left before I
+  allocate. Where a few bytes of input can legally mean a lot of memory (snappy, "element
+  16000 of this list", many empty packets) there is a fixed limit, 20 to 100 times
+  above what my demos have.
+- Values: a tick has to be between -1 and 2^24, and there have to be 10 to 1000 ticks
+  per second. The fuzz test showed that without this, sums in the analysis overflow.
+
+`crates/analysis/tests/fuzz.rs` takes a demo apart, damages one layer, packs it again
+with correct sizes and runs everything on it. Damage to the raw file is tested too, but
+that mostly ends at the snappy check.

@@ -12,6 +12,10 @@ use crate::quantized::QuantizedFloat;
 use crate::value::Value;
 use std::collections::HashMap;
 
+/// Limit for the fields of all serializers together. Real demos have 17,500.
+/// Serializers can share fields, so a small message could ask for a lot of copies.
+const MAX_FIELDS: usize = 1 << 19;
+
 /// How to read one value from the bit stream.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decoder {
@@ -292,6 +296,11 @@ impl Schema {
                 ParseError::malformed("send tables", format!("no serializer {name} v{version}"))
             })
         };
+
+        let count: usize = msg.serializers.iter().map(|s| s.fields_index.len()).sum();
+        if count > MAX_FIELDS {
+            return Err(ParseError::TooLarge("number of fields", count as u64));
+        }
 
         // Many serializers share the same fields, so build each field once.
         let fields = msg

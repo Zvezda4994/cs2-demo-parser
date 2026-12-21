@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 
 const BASELINE_TABLE: &str = "instancebaseline";
 const USER_TABLE: &str = "userinfo";
+/// Three days of play. Everything that uses ticks can add some seconds to one
+/// without thinking about overflow.
+const MAX_TICK: i32 = 1 << 24;
 
 /// Receives what the parser finds. Every method has an empty default, so an
 /// implementation only needs the ones it cares about.
@@ -128,6 +131,9 @@ impl<'a> DemoParser<'a> {
                 self.class_info(decode(&frame.body()?, "class info")?)?;
             }
             EDemoCommands::DemPacket | EDemoCommands::DemSignonPacket => {
+                if !(-1..=MAX_TICK).contains(&frame.tick) {
+                    return Err(ParseError::malformed("packet", "impossible tick"));
+                }
                 let msg: CDemoPacket = decode(&frame.body()?, "packet")?;
                 self.packet(msg.data(), visitor)?;
             }
@@ -207,8 +213,12 @@ impl<'a> DemoParser<'a> {
                 // Class ids are sent with just enough bits for the largest one.
                 let classes = msg.max_classes().max(1) as u32;
                 self.class_id_bits = classes.ilog2() + 1;
-                if msg.tick_interval() > 0.0 {
-                    self.state.tick_interval = msg.tick_interval();
+                if let Some(interval) = msg.tick_interval {
+                    // From 10 to 1000 ticks per second. Also stops NaN.
+                    if !(0.001..=0.1).contains(&interval) {
+                        return Err(ParseError::malformed("server info", "impossible tick rate"));
+                    }
+                    self.state.tick_interval = interval;
                 }
             }
             CREATE_TABLE => {

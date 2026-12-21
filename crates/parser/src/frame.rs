@@ -8,9 +8,9 @@ const MAGIC: &[u8; 8] = b"PBDEMS2\0";
 const HEADER_SIZE: usize = 16;
 const COMPRESSED: u32 = EDemoCommands::DemIsCompressed as u32;
 
-/// Limit for one decompressed frame. The biggest one in my demos is a few MB.
+/// Limit for one decompressed frame. The biggest one in my demos has 165 KB.
 /// Without a limit, a broken file could ask for 4 GB.
-pub const MAX_DECOMPRESSED: usize = 256 << 20;
+pub const MAX_DECOMPRESSED: usize = 16 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileHeader {

@@ -9,6 +9,7 @@
 //! the format as the parser, so an error in that understanding would be in both.
 
 pub mod bits;
+pub mod fuzz;
 mod game;
 pub mod writer;
 
