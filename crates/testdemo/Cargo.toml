@@ -1,0 +1,15 @@
+[package]
+name = "test-demo"
+description = "Writes small made-up demo files for the tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+demo-parser = { path = "../parser" }
+prost = "0.14"
+snap = "1"
+
+[lints]
+workspace = true

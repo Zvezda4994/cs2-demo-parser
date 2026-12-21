@@ -179,13 +179,14 @@ impl Collector {
         // Someone who reconnects can get a new slot, so look for them first.
         // Bots all have the id 0.
         let steam_id = info.xuid();
+        let name = String::from_utf8_lossy(info.name()).into_owned();
         let known = self
             .out
             .players
             .iter()
-            .position(|p| p.steam_id == steam_id && (steam_id != 0 || p.name == info.name()));
+            .position(|p| p.steam_id == steam_id && (steam_id != 0 || p.name == name));
         let id = known.unwrap_or_else(|| {
-            self.out.players.push(Player { steam_id, name: info.name().to_string() });
+            self.out.players.push(Player { steam_id, name });
             self.out.ticks.push(Vec::new());
             self.blind_until.push(0.0);
             self.out.players.len() - 1
@@ -635,6 +636,7 @@ impl Visitor for Collector {
         if state.tick < 0 {
             return;
         }
+        self.out.last_tick = state.tick;
         self.find_classes(state);
         self.update_round(state);
         self.pawns.clear();
@@ -658,9 +660,8 @@ impl Collector {
         self.out.map = state.header.map_name().to_string();
         self.out.build = state.header.patch_version();
         self.out.tick_rate = 1.0 / state.tick_interval;
-        self.out.last_tick = state.tick;
         if let Some(last) = self.out.rounds.last_mut() {
-            last.last_tick = state.tick;
+            last.last_tick = self.out.last_tick;
         }
         let players = self.out.players.len();
         for round in &mut self.out.rounds {

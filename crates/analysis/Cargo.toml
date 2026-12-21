@@ -11,5 +11,8 @@ demo-parser = { path = "../parser" }
 prost = "0.14"
 serde = { version = "1", features = ["derive"] }
 
+[dev-dependencies]
+test-demo = { path = "../testdemo" }
+
 [lints]
 workspace = true

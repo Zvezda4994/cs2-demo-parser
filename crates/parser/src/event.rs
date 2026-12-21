@@ -120,7 +120,7 @@ fn player_slot(raw: i32) -> Option<usize> {
 
 fn value(key: KeyT) -> EventValue {
     match key.r#type() {
-        1 => EventValue::Str(key.val_string.unwrap_or_default()),
+        1 => EventValue::Str(String::from_utf8_lossy(key.val_string()).into_owned()),
         2 => EventValue::Float(key.val_float()),
         4 => EventValue::Int(key.val_short().into()),
         9 => EventValue::Player(key.val_short()),

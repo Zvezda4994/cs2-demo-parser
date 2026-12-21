@@ -35,7 +35,7 @@ pub fn info(demo: &Path) -> AnyResult {
             json!({
                 "slot": slot,
                 "steam_id": p.xuid().to_string(),
-                "name": p.name(),
+                "name": String::from_utf8_lossy(p.name()),
                 "is_gotv": p.ishltv(),
                 "is_bot": p.fakeplayer(),
             })
