@@ -281,16 +281,8 @@ mod tests {
     #[test]
     fn ubitvar_widths() {
         assert_eq!(BitReader::new(&stream("1010 00")).ubitvar().unwrap(), 5);
-        assert_eq!(
-            BitReader::new(&stream("1010 10 1000")).ubitvar().unwrap(),
-            5 | 1 << 4
-        );
-        assert_eq!(
-            BitReader::new(&stream("1010 01 00000001"))
-                .ubitvar()
-                .unwrap(),
-            5 | 128 << 4
-        );
+        assert_eq!(BitReader::new(&stream("1010 10 1000")).ubitvar().unwrap(), 5 | 1 << 4);
+        assert_eq!(BitReader::new(&stream("1010 01 00000001")).ubitvar().unwrap(), 5 | 128 << 4);
     }
 
     #[test]

@@ -54,9 +54,7 @@ pub fn decompress(data: &[u8], what: &'static str) -> Result<Vec<u8>> {
     if size > MAX_DECOMPRESSED || size > data.len().saturating_mul(32).saturating_add(64) {
         return Err(ParseError::TooLarge(what, size as u64));
     }
-    snap::raw::Decoder::new()
-        .decompress_vec(data)
-        .map_err(|e| ParseError::Snappy(what, e))
+    snap::raw::Decoder::new().decompress_vec(data).map_err(|e| ParseError::Snappy(what, e))
 }
 
 /// Walks over the frames of a demo without decoding them.
@@ -77,16 +75,8 @@ impl<'a> FrameReader<'a> {
         }
         let int =
             |at: usize| i32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
-        let header = FileHeader {
-            file_info_offset: int(8),
-            spawn_groups_offset: int(12),
-        };
-        Ok(FrameReader {
-            data,
-            pos: HEADER_SIZE,
-            header,
-            done: false,
-        })
+        let header = FileHeader { file_info_offset: int(8), spawn_groups_offset: int(12) };
+        Ok(FrameReader { data, pos: HEADER_SIZE, header, done: false })
     }
 
     pub fn header(&self) -> FileHeader {
@@ -96,20 +86,15 @@ impl<'a> FrameReader<'a> {
     fn varint32(&mut self) -> Result<u32> {
         let mut value = 0u32;
         for shift in (0..35).step_by(7) {
-            let byte = *self
-                .data
-                .get(self.pos)
-                .ok_or(ParseError::UnexpectedEof("a frame header"))?;
+            let byte =
+                *self.data.get(self.pos).ok_or(ParseError::UnexpectedEof("a frame header"))?;
             self.pos += 1;
             value |= u32::from(byte & 0x7F) << shift;
             if byte & 0x80 == 0 {
                 return Ok(value);
             }
         }
-        Err(ParseError::malformed(
-            "frame header",
-            "varint longer than 5 bytes",
-        ))
+        Err(ParseError::malformed("frame header", "varint longer than 5 bytes"))
     }
 
     fn read_frame(&mut self) -> Result<Frame<'a>> {
@@ -168,10 +153,7 @@ mod tests {
         let mut reader = FrameReader::new(&data).unwrap();
         assert_eq!(reader.header().file_info_offset, 100);
         let frame = reader.next().unwrap().unwrap();
-        assert_eq!(
-            (frame.command, frame.tick, frame.compressed),
-            (7, 144, false)
-        );
+        assert_eq!((frame.command, frame.tick, frame.compressed), (7, 144, false));
         assert_eq!(&*frame.body().unwrap(), &[9, 8, 7]);
         assert_eq!(reader.next().unwrap().unwrap().command, 0);
         assert!(reader.next().is_none());
@@ -192,28 +174,14 @@ mod tests {
     #[test]
     fn tick_before_the_match_is_minus_one() {
         let data = file(&[7, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0]);
-        assert_eq!(
-            FrameReader::new(&data)
-                .unwrap()
-                .next()
-                .unwrap()
-                .unwrap()
-                .tick,
-            -1
-        );
+        assert_eq!(FrameReader::new(&data).unwrap().next().unwrap().unwrap().tick, -1);
     }
 
     #[test]
     fn rejects_other_files() {
-        assert!(matches!(
-            FrameReader::new(b"HL2DEMO\0aaaaaaaa"),
-            Err(ParseError::BadMagic)
-        ));
+        assert!(matches!(FrameReader::new(b"HL2DEMO\0aaaaaaaa"), Err(ParseError::BadMagic)));
         assert!(matches!(FrameReader::new(b""), Err(ParseError::BadMagic)));
-        assert!(matches!(
-            FrameReader::new(MAGIC),
-            Err(ParseError::UnexpectedEof(_))
-        ));
+        assert!(matches!(FrameReader::new(MAGIC), Err(ParseError::UnexpectedEof(_))));
     }
 
     #[test]
@@ -228,9 +196,6 @@ mod tests {
     fn lying_snappy_size_does_not_allocate() {
         // Claims 1 GB, has 3 bytes.
         let packed = [0x80, 0x80, 0x80, 0x80, 0x04, 0, 0, 0];
-        assert!(matches!(
-            decompress(&packed, "x"),
-            Err(ParseError::TooLarge(..))
-        ));
+        assert!(matches!(decompress(&packed, "x"), Err(ParseError::TooLarge(..))));
     }
 }

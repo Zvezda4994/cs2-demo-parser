@@ -37,10 +37,7 @@ impl ParseError {
     pub fn at_tick(self, tick: i32) -> Self {
         match self {
             e @ ParseError::AtTick { .. } => e,
-            e => ParseError::AtTick {
-                tick,
-                source: Box::new(e),
-            },
+            e => ParseError::AtTick { tick, source: Box::new(e) },
         }
     }
 }
