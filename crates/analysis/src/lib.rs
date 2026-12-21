@@ -3,6 +3,9 @@
 
 pub mod collect;
 pub mod model;
+pub mod stats;
+#[cfg(test)]
+mod testing;
 pub mod weapon;
 
 pub use collect::load;

@@ -84,3 +84,23 @@ the in-game scoreboard.
 If the round counter goes back (a restart or a loaded backup), the rounds that
 are played again replace the old ones. None of my demos have this, so that part
 is only covered by a unit test.
+
+## 11. Definitions behind the stats
+
+- Trade: the killer dies to a teammate of the victim within 5 seconds, in the
+  same round.
+- Opening duel: the first kill of the round that is not a team kill.
+- KAST: a round with a kill, an assist, survival, or a traded death. Survival
+  means alive when the round is decided.
+- Clutch: the last living player of a team against at least one enemy, counted
+  once per team and round, from the moment the last teammate dies.
+- A round only counts for a player who was alive when the freeze time ended.
+- Utility damage and assists follow the scoreboard of the game. A grenade that
+  hits someone before it goes off is not utility damage, and helping to kill your
+  own teammate is not an assist.
+
+I checked them in two ways. Kills, deaths, assists, headshots, damage and utility
+damage have to equal the in-game scoreboard. The rest is calculated a second time
+in Python from the oracle's data. I wrote both versions, so a wrong idea can be in
+both. That happened: both counted assists for the victim's teammates, and only
+the scoreboard showed it.

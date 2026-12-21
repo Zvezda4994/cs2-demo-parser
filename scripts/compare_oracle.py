@@ -407,6 +407,126 @@ def compare_ticks(parser, demo, match, every, report):
         check("vel_" + axis.lower(), (both["vel_" + axis.lower()] - speed).abs() > 0.1)
 
 
+# My stat -> the counter that the game keeps for the scoreboard.
+SCOREBOARD = {
+    "kills": "m_iKills", "deaths": "m_iDeaths", "assists": "m_iAssists",
+    "headshots": "m_iHeadShotKills", "damage": "m_iDamage",
+    "utility_damage": "m_iUtilityDamage",
+}
+
+
+def compare_stats(parser, demo, report):
+    """Checks my stats against the scoreboard, and the ones that are not on it
+    against a second implementation that only uses data from the oracle."""
+    run = subprocess.run([BINARY, "stats", demo, "--json"], capture_output=True, check=True)
+    mine = {p["steam_id"]: p for p in json.loads(run.stdout)[0]["players"]}
+
+    prefix = "CCSPlayerController.CCSPlayerController_ActionTrackingServices."
+    last = int(parser.parse_event("round_end")["tick"].max())
+    fields = [prefix + f for f in SCOREBOARD.values()]
+    table = parser.parse_ticks(fields, ticks=list(range(last - 64 * 30, last + 1300, 64)))
+    game = table.groupby(table["steamid"].astype(str))[fields].max()
+    # Someone who disconnects in the freeze time dies on the scoreboard. My stats
+    # only have rounds that a player took part in, so take those deaths out. If the
+    # player comes back, the game restores the old numbers, so then don't.
+    frozen = parser.parse_ticks(["is_freeze_period"], ticks=[int(t) for t in deaths_at(parser)])
+    frozen = set(frozen[frozen["is_freeze_period"] == True]["tick"])  # noqa: E712
+    later = parser.parse_ticks(["is_alive"], ticks=[
+        int(t) for t in parser.parse_event("round_freeze_end")["tick"]])
+    seen = later[later["is_alive"] == True].groupby("steamid")["tick"].max()  # noqa: E712
+    seen.index = seen.index.astype(str)
+    for d in parser.parse_event("player_death").to_dict("records"):
+        if d["tick"] in frozen and seen.get(d["user_steamid"], 0) < d["tick"] < last:
+            game.loc[d["user_steamid"], prefix + "m_iDeaths"] -= 1
+    second = second_implementation(parser)
+    for reference, names in ((game, SCOREBOARD), (second, None)):
+        for name in names or second.columns:
+            column = prefix + names[name] if names else name
+            bad = [(p[name], int(reference.loc[i, column])) for i, p in mine.items()
+                   if p[name] != reference.loc[i, column]]
+            source = "scoreboard" if names else "second implementation"
+            report.add("stats vs " + source, name, len(mine), len(bad),
+                       f"mine/theirs {bad}" if bad else "")
+
+
+def deaths_at(parser):
+    return parser.parse_event("player_death")["tick"].unique()
+
+
+def second_implementation(parser):
+    import pandas as pd
+
+    ends = parser.parse_event("round_end").sort_values("tick")
+    freeze_ends = sorted(parser.parse_event("round_freeze_end")["tick"])
+    deaths = parser.parse_event("player_death", player=["team_num"]).sort_values(
+        "tick", kind="stable")
+    starts = parser.parse_ticks(["team_num", "is_alive"], ticks=[int(t) for t in freeze_ends])
+    starts["steamid"] = starts["steamid"].astype(str)
+    out = defaultdict(Counter)
+
+    for i, end in enumerate(ends.to_dict("records")):
+        start = freeze_ends[i]
+        stop = freeze_ends[i + 1] if i + 1 < len(freeze_ends) else 10**9
+        here = starts[(starts["tick"] == start) & (starts["is_alive"] == True)]  # noqa: E712
+        team = dict(zip(here["steamid"], here["team_num"]))
+        winner = {"T": 2, "CT": 3}.get(end["winner"])
+        kills = deaths[(deaths["tick"] >= start) & (deaths["tick"] < stop)].to_dict("records")
+        for k in kills:
+            k["enemy"] = (isinstance(k["attacker_steamid"], str) and
+                          k["attacker_team_num"] != k["user_team_num"])
+
+        good, dead = set(), set()
+        for k in kills:
+            if k["enemy"]:
+                good.add(k["attacker_steamid"])
+            helper = k["assister_steamid"]
+            if isinstance(helper, str) and k["assister_team_num"] != k["user_team_num"]:
+                good.add(helper)
+            if k["tick"] <= end["tick"]:
+                dead.add(k["user_steamid"])
+        good |= set(team) - dead
+
+        first = next((k for k in kills if k["enemy"]), None)
+        if first:
+            out["opening_kills"][first["attacker_steamid"]] += 1
+            out["opening_deaths"][first["user_steamid"]] += 1
+        avengers = {}
+        for a, k in enumerate(kills):
+            if not k["enemy"]:
+                continue
+            for b in range(a + 1, len(kills)):
+                other = kills[b]
+                if other["tick"] - k["tick"] > 5 * 64:
+                    break
+                if other["enemy"] and other["user_steamid"] == k["attacker_steamid"]:
+                    out["traded_deaths"][k["user_steamid"]] += 1
+                    good.add(k["user_steamid"])
+                    avengers[b] = other["attacker_steamid"]
+                    break
+        for who in avengers.values():
+            out["trade_kills"][who] += 1
+        for who in team:
+            out["rounds"][who] += 1
+            out["kast_rounds"][who] += who in good
+
+        # Clutches: go through the ticks with deaths and look who is left.
+        left, seen = dict(team), set()
+        for tick in sorted({k["tick"] for k in kills if k["tick"] <= end["tick"]}):
+            for k in kills:
+                if k["tick"] == tick:
+                    left.pop(k["user_steamid"], None)
+            for side in (2, 3):
+                own = [p for p, t in left.items() if t == side]
+                if len(own) == 1 and len(left) > 1 and side not in seen:
+                    seen.add(side)
+                    key = "clutches_won" if winner == side else "clutches_lost"
+                    out[key][own[0]] += 1
+    names = ["rounds", "kast_rounds", "opening_kills", "opening_deaths", "trade_kills",
+             "traded_deaths", "clutches_won", "clutches_lost"]
+    players = sorted(out["rounds"])
+    return pd.DataFrame({n: [out[n][p] for p in players] for n in names}, index=players)
+
+
 def compare(what, path, every):
     from demoparser2 import DemoParser
 
@@ -416,6 +536,8 @@ def compare(what, path, every):
         compare_events(parser, path, report)
     elif what == "match":
         compare_match(parser, path, every, report)
+    elif what == "stats":
+        compare_stats(parser, path, report)
     else:
         compare_fields(parser, path, every, report)
     return report.rows
@@ -458,7 +580,7 @@ def main():
     failed = False
     with ProcessPoolExecutor(max_workers=free_workers()) as pool:
         jobs = [
-            (name, [pool.submit(compare, what, path, args.every) for what in ("fields", "events", "match")])
+            (name, [pool.submit(compare, what, path, args.every) for what in ("fields", "events", "match", "stats")])
             for name, path in paths.items()
         ]
         for name, parts in jobs:

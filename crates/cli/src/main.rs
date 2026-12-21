@@ -2,8 +2,10 @@
 
 mod matches;
 mod raw;
+mod stats;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use demo_analysis::model::Side;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -14,6 +16,21 @@ type AnyResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SideArg {
+    T,
+    Ct,
+}
+
+impl From<SideArg> for Side {
+    fn from(side: SideArg) -> Side {
+        match side {
+            SideArg::T => Side::T,
+            SideArg::Ct => Side::Ct,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -44,6 +61,18 @@ enum Command {
         #[arg(long)]
         player: Option<String>,
     },
+    /// Kills, ADR, KAST, opening duels, trades and clutches
+    Stats {
+        #[arg(required = true)]
+        demos: Vec<PathBuf>,
+        #[arg(long)]
+        player: Option<String>,
+        /// Only rounds on this side
+        #[arg(long)]
+        side: Option<SideArg>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the record of every tick as CSV: position, angles, velocity, health, money...
     Ticks {
         demo: PathBuf,
@@ -61,6 +90,9 @@ fn run(cli: Cli) -> AnyResult {
         Command::Events { demo, name } => raw::events(&demo, &name),
         Command::Props { demo, every, fields } => raw::props(&demo, every, &fields),
         Command::Match { demo, player } => matches::print_match(&demo, player.as_deref()),
+        Command::Stats { demos, player, side, json } => {
+            stats::run(&demos, player.as_deref(), side.map(Side::from), json)
+        }
         Command::Ticks { demo, player, every } => {
             matches::print_ticks(&demo, player.as_deref(), every)
         }

@@ -690,3 +690,43 @@ fn health_lost(m: &mut Match) {
     }
     m.damage = damage;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replayed_rounds_replace_the_old_ones() {
+        let mut c = Collector::default();
+        for (number, tick) in [(1, 100), (2, 200), (3, 300)] {
+            c.start_round(number, tick);
+            c.out.blinds.push(Blind {
+                tick,
+                round: c.out.rounds.len() - 1,
+                attacker: None,
+                victim: 0,
+                seconds: 1.0,
+                friendly: false,
+            });
+        }
+        // The server goes back to the start of round 2.
+        c.start_round(2, 400);
+        let rounds: Vec<_> = c.out.rounds.iter().map(|r| (r.number, r.start_tick)).collect();
+        assert_eq!(rounds, [(1, 100), (2, 400)]);
+        assert_eq!(c.out.rounds[0].last_tick, 399);
+        assert_eq!(c.out.blinds.len(), 1);
+    }
+
+    #[test]
+    fn records_give_velocity_but_not_for_teleports() {
+        let mut c = Collector::default();
+        c.out.ticks.push(Vec::new());
+        let row = |tick, x| PlayerTick { tick, pos: [x, 0.0, 0.0], ..Default::default() };
+        for r in [row(1, 0.0), row(2, 4.0), row(3, 5000.0), row(3, 6.0)] {
+            c.push_row(0, r, 1.0 / 64.0);
+        }
+        let speeds: Vec<_> = c.out.ticks[0].iter().map(|t| (t.tick, t.vel[0])).collect();
+        // The second record for tick 3 replaces the first.
+        assert_eq!(speeds, [(1, 0.0), (2, 256.0), (3, 128.0)]);
+    }
+}
