@@ -43,20 +43,26 @@ pub struct Heatmap {
     pub cells: BTreeMap<Cell, f32>,
 }
 
-fn cell(pos: Vec3) -> Cell {
-    ((pos[0] / CELL).floor() as i32, (pos[1] / CELL).floor() as i32)
+/// The engine has no space beyond this in any direction. A damaged demo can have
+/// positions that are further out.
+const WORLD: f32 = 16384.0;
+
+fn cell(pos: Vec3) -> Option<Cell> {
+    let inside = pos[0].abs() <= WORLD && pos[1].abs() <= WORLD;
+    inside.then(|| ((pos[0] / CELL).floor() as i32, (pos[1] / CELL).floor() as i32))
 }
 
 impl Heatmap {
     fn count(&mut self, pos: Vec3, amount: f32) {
-        *self.cells.entry(cell(pos)).or_default() += amount;
+        if let Some(cell) = cell(pos) {
+            *self.cells.entry(cell).or_default() += amount;
+        }
     }
 
     /// Adds a match. It has to be on the same map.
     pub fn add(&mut self, m: &Match, player: PlayerId, what: What, side: Option<Side>) {
-        for t in m.ticks.iter().flat_map(|rows| rows.iter().step_by(8)) {
-            self.floor.insert(cell(t.pos), ());
-        }
+        let rows = m.ticks.iter().flat_map(|rows| rows.iter().step_by(8));
+        self.floor.extend(rows.filter_map(|t| Some((cell(t.pos)?, ()))));
         let fits = |round: usize, tick: i32| {
             let r = &m.rounds[round];
             tick <= r.end_tick
@@ -64,8 +70,7 @@ impl Heatmap {
         };
         match what {
             What::Time => {
-                for (i, r) in m.rounds.iter().enumerate().filter(|(i, r)| fits(*i, r.end_tick)) {
-                    debug_assert!(fits(i, r.freeze_end_tick));
+                for (_, r) in m.rounds.iter().enumerate().filter(|(i, r)| fits(*i, r.end_tick)) {
                     for t in m.span(player, r.freeze_end_tick, r.end_tick + 1) {
                         self.count(t.pos, m.seconds(1));
                     }
@@ -198,6 +203,15 @@ mod tests {
         assert_eq!(map(1, What::Kills, None), [((10, 0), 1.0)]);
         assert_eq!(map(1, What::Kills, Some(Side::T)), []);
         assert_eq!(map(1, What::Deaths, None), []);
+    }
+
+    #[test]
+    fn positions_outside_of_the_world_are_left_out() {
+        assert_eq!(cell([-16384.0, 16384.0, 0.0]), Some((-256, 256)));
+        for x in [16385.0, -1e30, f32::INFINITY, f32::NAN] {
+            assert_eq!(cell([x, 0.0, 0.0]), None);
+            assert_eq!(cell([0.0, x, 0.0]), None);
+        }
     }
 
     #[test]

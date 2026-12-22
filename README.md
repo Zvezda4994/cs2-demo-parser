@@ -14,6 +14,7 @@ rules it breaks.
 
 How the format works is in [SPEC.md](SPEC.md), what I decided and why in
 [DECISIONS.md](DECISIONS.md), and how well it does in [RESULTS.md](RESULTS.md).
+[EXPLAINER.md](EXPLAINER.md) goes through all parts and the reasons for them.
 
 ## Building
 
@@ -84,5 +85,7 @@ other people.
 ## Where things come from
 
 The files in `proto/` are from
-[SteamDatabase/Protobufs](https://github.com/SteamDatabase/Protobufs). The parsing
-code is mine.
+[SteamDatabase/Protobufs](https://github.com/SteamDatabase/Protobufs). Valve does not
+document the bit streams. Constants of the protocol, such as the weights of the field
+path operations, are public knowledge from the people who worked it out before me. No
+code is copied from another parser. EXPLAINER.md has more about this.

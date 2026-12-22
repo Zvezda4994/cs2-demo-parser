@@ -10,7 +10,9 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use cap::Cap;
+use demo_analysis::heatmap::{Heatmap, What};
 use demo_analysis::review::{rank, review};
+use demo_analysis::usage;
 use demo_analysis::{stats, winprob};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,6 +37,14 @@ fn use_file(data: &[u8]) -> bool {
         let _ = (s.adr(), s.kast(), s.headshot_rate());
     });
     winprob::situations(&m);
+    for p in 0..m.players.len() {
+        usage::compute(&m, p, |_, _| true);
+        for what in [What::Time, What::Kills, What::Deaths, What::Utility] {
+            let mut map = Heatmap::default();
+            map.add(&m, p, what, None);
+            map.svg("fuzz");
+        }
+    }
     let reviews: Vec<_> = (0..m.players.len()).map(|p| review(&m, p)).collect();
     if let Some((mine, others)) = reviews.split_first() {
         rank(std::slice::from_ref(mine), others);
