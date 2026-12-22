@@ -147,7 +147,7 @@ struct Collector {
     /// Player slot of the server to `PlayerId`.
     slots: Vec<Option<PlayerId>>,
     /// Entity index of a pawn to its player, updated every tick.
-    pawns: HashMap<usize, PlayerId>,
+    pawns: Vec<(usize, PlayerId)>,
     /// Tick at which the player can see again.
     blind_until: Vec<f32>,
     place_ids: HashMap<String, u16>,
@@ -156,7 +156,8 @@ struct Collector {
     pawn_class: Option<(usize, PawnPaths)>,
     rules_class: Option<(usize, RulesPaths)>,
     rules_entity: Option<usize>,
-    weapon_paths: HashMap<usize, Option<WeaponPaths>>,
+    /// By class id. The outer None means not looked up yet.
+    weapon_paths: Vec<Option<Option<WeaponPaths>>>,
     projectile_paths: HashMap<usize, Option<(Grenade, ProjectilePaths)>>,
 
     rules: Rules,
@@ -173,6 +174,10 @@ impl Collector {
     /// Index of the round that is going on, if the match has started.
     fn round(&self) -> Option<usize> {
         self.out.rounds.len().checked_sub(1)
+    }
+
+    fn pawn_owner(&self, entity: usize) -> Option<PlayerId> {
+        self.pawns.iter().find(|(pawn, _)| *pawn == entity).map(|(_, player)| *player)
     }
 
     fn find_classes(&mut self, state: &DemoState) {
@@ -297,7 +302,13 @@ impl Collector {
         self.out.blinds.retain(|x| x.round < first);
     }
 
-    fn place(&mut self, name: &str) -> u16 {
+    fn place(&mut self, player: PlayerId, name: &str) -> u16 {
+        // Usually it is the same place as in the last tick.
+        if let Some(last) = self.out.ticks[player].last() {
+            if self.out.places.get(last.place as usize).is_some_and(|p| p == name) {
+                return last.place;
+            }
+        }
         if let Some(&id) = self.place_ids.get(name) {
             return id;
         }
@@ -309,10 +320,13 @@ impl Collector {
 
     fn weapon(&mut self, state: &DemoState, handle: Option<u64>) -> Option<(Weapon, u8)> {
         let entity = state.entities.by_handle(handle?)?;
+        if entity.class_id >= self.weapon_paths.len() {
+            self.weapon_paths.resize_with(state.classes.len(), || None);
+        }
         let paths = self
             .weapon_paths
-            .entry(entity.class_id)
-            .or_insert_with(|| WeaponPaths::new(state, entity.class_id))
+            .get_mut(entity.class_id)?
+            .get_or_insert_with(|| WeaponPaths::new(state, entity.class_id))
             .as_ref()?;
         let id = int(entity, &paths.id)? as u16;
         let clip = int(entity, &paths.clip).map_or(0, |v| (v as i64).clamp(0, 255));
@@ -333,7 +347,7 @@ impl Collector {
         if self.pawn_class.as_ref()?.0 != pawn.class_id {
             return None;
         }
-        self.pawns.insert(pawn.index, player);
+        self.pawns.push((pawn.index, player));
 
         // First everything that needs only the pawn, then the rest.
         let (_, p) = self.pawn_class.as_ref()?;
@@ -360,41 +374,38 @@ impl Collector {
         row.flags.set(Flags::DUCKING, float(pawn, &p.duck).unwrap_or(0.0) > 0.5);
         row.flags.set(Flags::ON_GROUND, int(pawn, &p.flags).unwrap_or(0) & FL_ONGROUND != 0);
         if let Some(ammo) = &p.ammo {
-            let counts: Vec<u8> =
-                pawn.list(ammo).map(|v| v.and_then(Value::as_u64).unwrap_or(0) as u8).collect();
-            for (count, index) in row.utility.iter_mut().zip(GRENADE_AMMO) {
-                *count = counts.get(index).copied().unwrap_or(0);
+            for (index, value) in pawn.list(ammo).enumerate() {
+                if let Some(kind) = GRENADE_AMMO.iter().position(|&i| i == index) {
+                    row.utility[kind] = value.and_then(Value::as_u64).unwrap_or(0) as u8;
+                }
             }
         }
-        let spotted = int(pawn, &p.spotted_low).unwrap_or(0) & 0xFFFF_FFFF
+        let mut spotted = int(pawn, &p.spotted_low).unwrap_or(0) & 0xFFFF_FFFF
             | int(pawn, &p.spotted_high).unwrap_or(0) << 32;
         let place = p.place.as_ref().and_then(|a| pawn.get(a)?.as_str()).unwrap_or("");
         let active = int(pawn, &p.active_weapon);
         let freeze_equipment = int(pawn, &p.freeze_equipment).unwrap_or(0) as i32;
-        let carried: Vec<u64> = p
-            .weapons
-            .as_ref()
-            .map(|path| pawn.list(path).filter_map(|v| v?.as_u64()).collect())
-            .unwrap_or_default();
+        let weapons = p.weapons;
 
-        row.place = self.place(place);
+        row.place = self.place(player, place);
         if let Some((weapon, clip)) = self.weapon(state, active) {
             row.weapon = weapon;
             row.ammo = clip;
         }
-        for bit in 0..SLOTS {
-            if spotted >> bit & 1 == 1 {
-                if let Some(by) = self.slots.get(bit).copied().flatten().filter(|&by| by < 16) {
-                    row.spotted_by |= 1 << by;
-                }
+        while spotted != 0 {
+            let bit = spotted.trailing_zeros() as usize;
+            spotted &= spotted - 1;
+            if let Some(by) = self.slots.get(bit).copied().flatten().filter(|&by| by < 16) {
+                row.spotted_by |= 1 << by;
             }
         }
         row.blind_left =
             ((self.blind_until[player] - state.tick as f32) * state.tick_interval).max(0.0);
 
         let mut best = Weapon::default();
-        for handle in carried {
-            let Some((weapon, _)) = self.weapon(state, Some(handle)) else { continue };
+        for handle in weapons.iter().flat_map(|path| pawn.list(path)) {
+            let handle = handle.and_then(Value::as_u64);
+            let Some((weapon, _)) = self.weapon(state, handle) else { continue };
             row.flags.set(Flags::HAS_BOMB, weapon.name() == "c4");
             if weapon.is_primary() || (weapon.is_gun() && !best.is_primary()) {
                 best = weapon;
@@ -507,7 +518,7 @@ impl Visitor for Collector {
             return;
         };
         let Some(pawn) = state.entities.by_handle(msg.player().into()) else { return };
-        let Some(&player) = self.pawns.get(&pawn.index) else { return };
+        let Some(player) = self.pawn_owner(pawn.index) else { return };
         if self.rules.warmup {
             return;
         }
@@ -562,8 +573,8 @@ impl Visitor for Collector {
         let Some(round) = self.round().filter(|_| !self.rules.warmup) else { return };
         let player = thrower
             .and_then(|h| state.entities.by_handle(h))
-            .and_then(|pawn| self.pawns.get(&pawn.index));
-        if let (Some(&player), Some(throw_pos)) = (player, pos) {
+            .and_then(|pawn| self.pawn_owner(pawn.index));
+        if let (Some(player), Some(throw_pos)) = (player, pos) {
             self.out.grenades.push(Thrown {
                 kind,
                 player,

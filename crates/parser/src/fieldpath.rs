@@ -184,7 +184,13 @@ enum Node {
 struct HuffmanTree {
     nodes: Vec<Node>,
     root: usize,
+    /// For each possible value of the next `TABLE_BITS` bits: the operation they
+    /// start with and the length of its code. None if the code is longer.
+    table: Vec<Option<(Op, u8)>>,
 }
+
+/// Codes of up to 11 bits cover all operations with a weight above 35.
+const TABLE_BITS: u32 = 11;
 
 static TREE: LazyLock<HuffmanTree> = LazyLock::new(HuffmanTree::build);
 
@@ -206,20 +212,30 @@ impl HuffmanTree {
                 heap.push((Reverse(weight_a + weight_b), nodes.len() - 1));
             }
         }
-        HuffmanTree { nodes, root }
+        let mut tree = HuffmanTree { nodes, root, table: Vec::new() };
+        tree.table = (0..1 << TABLE_BITS)
+            .map(|bits| Some(tree.walk(bits)).filter(|(_, len)| u32::from(*len) <= TABLE_BITS))
+            .collect();
+        tree
     }
 
     #[inline]
     fn read(&self, r: &mut BitReader) -> Result<Op> {
-        let mut bits = r.peek();
+        let bits = r.peek();
+        let known = self.table[bits as usize & ((1 << TABLE_BITS) - 1)];
+        let (op, len) = known.unwrap_or_else(|| self.walk(bits));
+        r.skip(len.into())?;
+        Ok(op)
+    }
+
+    /// Follows the bits through the tree to an operation. Also returns how many
+    /// bits that took.
+    fn walk(&self, mut bits: u64) -> (Op, u8) {
         let mut used = 0;
         let mut at = self.root;
         loop {
             match self.nodes[at] {
-                Node::Leaf(op) => {
-                    r.skip(used)?;
-                    return Ok(op);
-                }
+                Node::Leaf(op) => return (op, used),
                 Node::Branch(zero, one) => {
                     at = if bits & 1 == 0 { zero } else { one };
                     bits >>= 1;
@@ -431,6 +447,21 @@ mod tests {
         assert_eq!(code(Op::FieldPathEncodeFinish), "10");
         // read() looks at most at the 57 bits that peek() promises.
         assert!(codes.iter().all(|(_, c)| c.len() < 57));
+    }
+
+    #[test]
+    fn table_and_tree_agree() {
+        for (op, code) in codes() {
+            // The code, and after it only ones.
+            let mut bits = !0u64;
+            for (i, _) in code.chars().enumerate().filter(|(_, c)| *c == '0') {
+                bits &= !(1 << i);
+            }
+            let data = bits.to_le_bytes();
+            let mut r = BitReader::new(&data);
+            assert_eq!(TREE.read(&mut r).unwrap(), op);
+            assert_eq!(r.position(), code.len());
+        }
     }
 
     #[test]

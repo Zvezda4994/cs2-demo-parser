@@ -67,6 +67,40 @@ The win chance formula is weaker. Its log loss on the holdout is 0.554. A coin f
 has 0.693, and on the demos it was fitted on it had 0.478. T won 16 of 24 rounds on
 that map and the formula doesn't know about maps. I only use it to rank mistakes.
 
+## Speed
+
+`cargo run --release -p demo-analysis --example bench -- a.dem b.dem`, median of 7
+runs, one thread, i7-12700H, demos of 319 and 299 MB. Each step includes the ones
+above it.
+
+| | dev1 | dev2 |
+| --- | ---: | ---: |
+| frames and decompression | 101 ms | 71 ms |
+| entities and events | 1184 ms | 1069 ms |
+| the match with all tick records | 1697 ms | 1596 ms |
+
+`review` on all four demos takes 2.8 s, because it works on up to four at a time.
+For comparison: demoparser2 gets a few columns for every tick of dev1 in 0.8 s. It
+starts at several points of the file at the same time, which I don't.
+
+To find out where the time goes I did one step twice and looked at how much slower it
+got. Decoding values was about 640 ms, collecting tick records 610 ms, field paths
+390 ms. Copying messages and protobuf were about 40 ms each. What I tried on dev1:
+
+| change | match, before | after | kept |
+| --- | ---: | ---: | --- |
+| link time optimization, one codegen unit | 2112 ms | 2047 ms | yes |
+| look up Huffman codes in a table instead of walking the tree | 2047 ms | 1934 ms | yes |
+| reading varints from 8 bytes at once | 1934 ms | 1910 ms | no, close to the noise |
+| no hash maps and lists for every player and tick | 1910 ms | 1688 ms | yes |
+| shapes of fields in their own list | 1688 ms | 1694 ms | no |
+| a one byte error type for the bit reader | 1688 ms | 1876 ms | no, slower |
+
+The last one surprised me. I expected small results to be faster and don't know why
+they are not. The next real step would be to start at each full packet with its own
+thread. I left that out: it needs a second way to build up the state, and two seconds
+are fine for my use.
+
 ## What is not checked
 
 - Repeeking, peeking while flashed, shooting while moving and poor buys have unit

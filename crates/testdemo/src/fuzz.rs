@@ -22,7 +22,7 @@ impl Rng {
         Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
 
-    pub fn next(&mut self) -> u64 {
+    pub fn number(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
@@ -31,7 +31,7 @@ impl Rng {
 
     /// 0 to `n` - 1, or 0 if `n` is 0.
     pub fn below(&mut self, n: usize) -> usize {
-        ((self.next() >> 32) as usize) % n.max(1)
+        ((self.number() >> 32) as usize) % n.max(1)
     }
 }
 
@@ -39,12 +39,12 @@ impl Rng {
 pub fn damage(data: &mut Vec<u8>, rng: &mut Rng) {
     for _ in 0..=rng.below(4) {
         if data.is_empty() {
-            data.push(rng.next() as u8);
+            data.push(rng.number() as u8);
         }
         let at = rng.below(data.len());
         match rng.below(8) {
             0 | 1 => data[at] ^= 1 << rng.below(8),
-            2 => data[at] = rng.next() as u8,
+            2 => data[at] = rng.number() as u8,
             3 => {
                 // Many formats break at the largest and smallest numbers.
                 let end = (at + 1 + rng.below(8)).min(data.len());
@@ -61,7 +61,7 @@ pub fn damage(data: &mut Vec<u8>, rng: &mut Rng) {
                 data.splice(at..at, copy);
             }
             _ => {
-                let new: Vec<u8> = (0..rng.below(8)).map(|_| rng.next() as u8).collect();
+                let new: Vec<u8> = (0..rng.below(8)).map(|_| rng.number() as u8).collect();
                 data.splice(at..at, new);
             }
         }
@@ -122,7 +122,7 @@ impl Parts {
                         let at = rng.below(messages.len());
                         damage_message(&mut messages[at], rng);
                     }
-                    let tick = if rng.below(20) == 0 { rng.next() as i32 } else { *tick };
+                    let tick = if rng.below(20) == 0 { rng.number() as i32 } else { *tick };
                     file.packet(tick, &messages);
                 }
                 Part::Packet { tick, messages } => file.packet(*tick, messages),
@@ -173,6 +173,6 @@ fn split(data: &[u8]) -> Vec<(i32, Vec<u8>)> {
 /// A list of bits that means nothing.
 pub fn noise(rng: &mut Rng, bytes: usize) -> Vec<u8> {
     let mut w = BitWriter::default();
-    (0..bytes).for_each(|_| w.bits(rng.next(), 8));
+    (0..bytes).for_each(|_| w.bits(rng.number(), 8));
     w.finish()
 }

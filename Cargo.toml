@@ -21,6 +21,8 @@ indexing_slicing = "allow"
 
 [profile.release]
 debug = "line-tables-only"
+lto = "fat"
+codegen-units = 1
 
 [profile.dev.package."*"]
 opt-level = 2

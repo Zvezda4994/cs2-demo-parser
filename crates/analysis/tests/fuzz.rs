@@ -7,7 +7,7 @@
 //! ```text
 //! FUZZ_RUNS=50000 FUZZ_DEMO=match.dem cargo test --release -p demo-analysis --test fuzz
 //! ```
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use cap::Cap;
 use demo_analysis::review::{rank, review};
