@@ -531,13 +531,18 @@ def second_implementation(parser):
     return pd.DataFrame({n: [out[n][p] for p in players] for n in names}, index=players)
 
 
+def in_play(match, kill):
+    r = match["rounds"][kill["round"]]
+    return r["freeze_end_tick"] <= kill["tick"] <= r["end_tick"]
+
+
 def compare_review(parser, demo, report):
     """Works out three of the review rules again from the oracle's data, for every
     player, and compares which deaths are flagged and the distances."""
     match = json.loads(subprocess.run([BINARY, "match", demo], capture_output=True,
                                       check=True).stdout)
     kills = [k for k in match["kills"] if not k["friendly"] and k["attacker"] is not None
-             and k["tick"] <= match["rounds"][k["round"]]["end_tick"]]
+             and in_play(match, k)]
     ids = [p["steam_id"] for p in match["players"]]
     table = parser.parse_ticks(["X", "Y", "Z", "team_num", "is_alive", "inventory"],
                                ticks=sorted({k["tick"] - 1 for k in kills}))
@@ -585,7 +590,8 @@ def compare_review(parser, demo, report):
     checked = ("untraded_death", "far_from_teammates", "unused_utility")
     wrong, far, total, examples = Counter(), 0, 0, {}
     run = subprocess.run([BINARY, "review", demo, "--everyone"], capture_output=True, check=True)
-    for review in json.loads(run.stdout):
+    reviews = json.loads(run.stdout)
+    for review in reviews:
         steam_id = ids[review["player"]]
         for death in review["deaths"]:
             if (death["tick"], steam_id) not in theirs:
@@ -605,6 +611,38 @@ def compare_review(parser, demo, report):
     for rule in checked:
         report.add("review", rule, total, wrong[rule], examples.get(rule, ""))
     report.add("review", "nearest teammate distance", total, far)
+    compare_rates(match, reviews, theirs, report)
+
+
+def compare_rates(match, reviews, theirs, report):
+    """The rates in the ranking, for each player against the other ones: how many
+    deaths have the flag and how many the rule could judge. A trade or a distance
+    needs a living teammate, so theirs has 0 for deaths without one."""
+    ids = [p["steam_id"] for p in match["players"]]
+    judged = Counter(ids[k["victim"]] for k in match["kills"]
+                     if in_play(match, k))
+    in_team = Counter(i for (_, i), (_, near) in theirs.items() if near)
+    values, wrong, example = 0, 0, ""
+    for review in reviews:
+        player = ids[review["player"]]
+        for x in review["ranking"]:
+            rule = x["rule"]
+            if rule in ("untraded_death", "far_from_teammates"):
+                flagged = Counter(i for (_, i), (flags, _) in theirs.items() if rule in flags)
+                want = [flagged[player], in_team[player],
+                        flagged.total() - flagged[player], in_team.total() - in_team[player]]
+            elif rule != "poor_buy":
+                want = [None, judged[player], None, judged.total() - judged[player]]
+            else:
+                continue
+            got = [x[side][n] for side in ("mine", "others") for n in ("count", "out_of")]
+            for a, b in zip(want, got):
+                if a is not None:
+                    values += 1
+                    if a != b:
+                        wrong += 1
+                        example = f"{rule}: mine {got}, oracle {want}"
+    report.add("review", "counts and bases of the rates", values, wrong, example)
 
 
 def compare(what, path, every):

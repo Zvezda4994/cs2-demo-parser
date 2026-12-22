@@ -84,6 +84,24 @@ impl Rule {
         }
     }
 
+    /// Can the rule say anything about this death? Nobody can be near enough to
+    /// trade if nobody is left, so such a death must not make the rate look better.
+    pub fn judges(self, d: &Death) -> bool {
+        let needs_teammate = matches!(self, Rule::UntradedDeath | Rule::FarFromTeammates);
+        d.in_play && (!needs_teammate || (d.killer.is_some() && d.nearest_teammate.is_some()))
+    }
+
+    /// What the rate of this rule is a share of.
+    pub fn out_of(self) -> &'static str {
+        match self {
+            Rule::UntradedDeath | Rule::FarFromTeammates => {
+                "deaths in play, to an enemy, with a teammate alive"
+            }
+            Rule::PoorBuy => "rounds played",
+            _ => "deaths in play",
+        }
+    }
+
     /// What the rule can and can't know.
     pub fn limits(self) -> &'static str {
         match self {
@@ -179,8 +197,11 @@ pub struct Death {
     pub bomb_planted: bool,
     pub traded: bool,
     pub round_won: bool,
-    /// The round was already decided. Such deaths get no flags.
-    pub after_round: bool,
+    /// False if it was in the freeze time or after the round was decided. The rules
+    /// don't judge such a death, and it is not in any rate.
+    pub in_play: bool,
+    /// Distance to the nearest living teammate, or None for the last one alive.
+    pub nearest_teammate: Option<f32>,
     /// How much the team's chance to win the round went down, 0 to 1. This is an
     /// estimate, see `winprob`.
     pub cost: f32,
@@ -195,12 +216,20 @@ pub struct Review {
     pub player: PlayerId,
     pub rounds: usize,
     pub deaths: Vec<Death>,
-    /// Buy flags of rounds that the player survived.
+    /// Buy flags of rounds without a death that the rules judge: the player survived,
+    /// or died outside of play.
     pub other_flags: Vec<Flag>,
 }
 
 pub fn goto(m: &Match, tick: i32) -> String {
     format!("demo_gototick {}", (tick - m.ticks_in(LEAD_IN)).max(0))
+}
+
+impl Review {
+    /// Deaths that the rules judge.
+    pub fn judged(&self) -> usize {
+        self.deaths.iter().filter(|d| d.in_play).count()
+    }
 }
 
 /// Everything the rules need to know about a death.
@@ -270,15 +299,11 @@ pub fn review(m: &Match, player: PlayerId) -> Review {
         let (own, enemies) = if ctx.side == Side::T { (t, ct) } else { (ct, t) };
         let planted = round.plant.is_some_and(|p| p.tick <= kill.tick);
         let traded = trade_of(m, index).is_some();
-        let after_round = kill.tick > round.end_tick;
+        let in_play = round.in_play(kill.tick);
 
-        let mut flags = if after_round { Vec::new() } else { rules::check_death(&ctx) };
-        if let Some(i) = buy_flags.iter().position(|f| f.round == round.number) {
-            let flag = buy_flags.remove(i);
-            if !after_round {
-                flags.push(flag);
-            }
-        }
+        let mut flags = if in_play { rules::check_death(&ctx) } else { Vec::new() };
+        let buy = buy_flags.iter().position(|f| f.round == round.number && in_play);
+        flags.extend(buy.map(|i| buy_flags.remove(i)));
         deaths.push(Death {
             round: round.number,
             tick: kill.tick,
@@ -292,8 +317,9 @@ pub fn review(m: &Match, player: PlayerId) -> Review {
             bomb_planted: planted,
             traded,
             round_won: round.winner == Some(ctx.side),
-            after_round,
-            cost: if after_round {
+            in_play,
+            nearest_teammate: ctx.teammates().first().map(|t| t.1),
+            cost: if !in_play {
                 0.0
             } else {
                 winprob::cost(own, enemies, ctx.side, planted, traded).max(0.0)

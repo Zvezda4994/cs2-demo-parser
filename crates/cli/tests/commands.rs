@@ -67,7 +67,9 @@ fn review_text_and_json() {
     assert!(out.contains("demo_gototick 1780"), "{out}");
     assert!(out.contains("Died with unused utility"), "{out}");
     let out = json(&run("review_json", "review", &["--player", "bravo", "--json"]));
-    assert_eq!(out["ranking"][0]["rule"], "untraded_death");
+    let first = &out["ranking"][0];
+    assert_eq!(first["rule"], "untraded_death");
+    assert_eq!(first["mine"], serde_json::json!({ "count": 1, "out_of": 1, "rate": 1.0 }));
 }
 
 #[test]

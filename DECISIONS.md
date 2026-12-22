@@ -111,8 +111,9 @@ All thresholds are constants with a comment at the top of
 `crates/analysis/src/review/rules.rs`. Where they come from:
 
 - Far from teammates is more than 1000 units. In the development demos (498 deaths
-  with a teammate alive, all ten players) 39% of the deaths with a teammate within
-  450 units were traded, 18% between 450 and 1000, and 6% beyond that.
+  in play to an enemy with a teammate alive, all ten players) 39% (62 of 157) of the
+  deaths with a teammate within 450 units were traded, 18% (34 of 184) between 450 and
+  1000, and 6% (10 of 157) beyond that.
 - Shooting while moving uses the number that the game itself sends with every
   bullet: how much of the inaccuracy comes from movement. The rule asks for more
   than half. No speed limit per weapon was needed.
@@ -126,18 +127,18 @@ Every rule prints its values, so a flag can be checked by hand.
 ## 13. Repeeking needs to know who saw whom
 
 The demo has no line of sight. It has a bit mask of who has spotted a player, which
-is only updated about every half second, and 36% of the deaths happen before the
-killer's bit is set. I count contact as spotted, hit or shot in the direction of
+is only updated about every half second, and in 36% of the deaths (210 of 576 deaths
+to an enemy in the development demos) the killer's bit is not set. I count contact as spotted, hit or shot in the direction of
 the enemy, and only flag a clear pattern: contact, a break, moved away and came
 back to nearly the same spot and angle. The rule misses many repeeks. In the
-development demos it fires 18 times in 583 deaths, and never for me.
+development demos it fires in 18 of 575 deaths in play, and never for me.
 
 ## 14. The cost of a death
 
 To rank mistakes I need to know what a death costs. I fit a formula with two
 numbers on who is alive: odds of T = (T alive / CT alive)^3.6, times 1.2 with the
-bomb planted. The data is 621 situations from 3 matches. Leaving one match out
-moves the 3.6 between 3.1 and 5.2, so it is a rough number. It is good enough to
+bomb planted. The data is 618 situations from 3 matches. Leaving one match out
+moves the 3.6 between 3.1 and 5.0, so it is a rough number. It is good enough to
 say that a death in a 2v2 costs more than one in a 5v1. It ignores money, time and
 position.
 
@@ -152,8 +153,9 @@ These weights are a choice. High means that the values are facts in the demo. It
 does not mean that the other play would have won the round.
 
 Next to my rate I print the rate of the other nine players in the same matches.
-Without that, "untraded death" looks terrible: 60% of my deaths. Everyone else has
-68%, so it is mostly how these matches go.
+Without that, "untraded death" looks terrible: 82% (41 of 50) over all four demos.
+Everyone else has 80% (482 of 605), so it is mostly how these matches go. What these
+are a share of is in 21.
 
 ## 16. How far the review is checked
 
@@ -190,3 +192,23 @@ the two floors of Nuke or Vertigo end up in one picture.
 One HTML file with the styles and pictures in it. It loads nothing from the internet,
 so it can be opened from disk. Player names are chosen by strangers and are escaped
 everywhere. Reports contain those names, so they go to `out/`, which git ignores.
+
+## 21. What the rates are a share of
+
+My first version printed "64 deaths" and next to it rates out of 63, without saying so.
+Looking into it showed that more was wrong than the label:
+
+- 64 is right for the scoreboard. One of them was after the round was decided, so the
+  rules never looked at it and 63 is right for the rates.
+- Deaths in the freeze time counted as judged. They are players who disconnect. There are
+  3 in my four demos, none of them mine. Two of the players came back and played the
+  round, and the win chance formula had them as dead for all of it.
+- "Untraded" and "too far" can't happen to the last one alive, but those deaths were in
+  the base. I am the last one alive more often than the others, so it made me look
+  better: 65% against 70%, while it is really 82% (41 of 50) against 80% (482 of 605).
+
+So a death is in play from the end of the freeze time until the round is decided, and only
+those are judged. Each rule has its own base: for untraded and too far, deaths in play to
+an enemy with a teammate alive; for a poor buy, rounds played; for the rest, all deaths in
+play. Every rate is stored and printed with its count and base, and the oracle script
+works both out again.

@@ -69,8 +69,9 @@ fn table(m: &Match, order: &[usize], all: &[Stats]) -> String {
         won(Side::Ct)
     );
     out += &format!(
-        "{:<20} {:>3} {:>3} {:>3} {:>6} {:>5} {:>4} {:>9} {:>6} {:>6} {:>8} {:>5}\n",
+        "{:<20} {:>3} {:>3} {:>3} {:>3} {:>6} {:>5} {:>4} {:>9} {:>6} {:>6} {:>8} {:>5}\n",
         "player",
+        "rds",
         "K",
         "D",
         "A",
@@ -86,8 +87,9 @@ fn table(m: &Match, order: &[usize], all: &[Stats]) -> String {
     for &p in order {
         let s = &all[p];
         out += &format!(
-            "{:<20} {:>3} {:>3} {:>3} {:>6.1} {:>4.0}% {:>3.0}% {:>9} {:>6} {:>6} {:>8} {:>5}\n",
+            "{:<20} {:>3} {:>3} {:>3} {:>3} {:>6.1} {:>4.0}% {:>3.0}% {:>9} {:>6} {:>6} {:>8} {:>5}\n",
             m.players[p].name.chars().take(20).collect::<String>(),
+            s.rounds,
             s.kills,
             s.deaths,
             s.assists,
@@ -101,5 +103,8 @@ fn table(m: &Match, order: &[usize], all: &[Stats]) -> String {
             s.utility_damage,
         );
     }
+    out +=
+        "ADR and KAST are per round played (rds), HS% is out of K. D has every death, as on the\n\
+            scoreboard, also those out of play.\n";
     out
 }

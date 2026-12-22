@@ -127,7 +127,7 @@ pub fn clutches(m: &Match) -> Vec<Clutch> {
             .map(|s| round.team(s).filter(|&p| played(m, index, p)).collect::<Vec<_>>());
         let mut found = [false; 2];
         let deaths: Vec<&Kill> =
-            m.kills.iter().filter(|k| k.round == index && k.tick <= round.end_tick).collect();
+            m.kills.iter().filter(|k| k.round == index && round.in_play(k.tick)).collect();
         // Deaths in the same tick belong together. If the last two of a team die
         // at once, nobody was in a clutch.
         for group in deaths.chunk_by(|a, b| a.tick == b.tick) {
@@ -204,7 +204,7 @@ pub fn compute(m: &Match, include: impl Fn(&Round, Side) -> bool) -> Vec<Stats> 
                 }
                 if k.victim == player {
                     s.deaths += 1;
-                    survived &= k.tick > round.end_tick;
+                    survived &= !round.in_play(k.tick);
                     s.traded_deaths += u32::from(trade_of(m, i).is_some());
                 }
             }

@@ -5,6 +5,7 @@
 
 use crate::model::*;
 use crate::review::rules::FAR;
+use crate::stats::played;
 use crate::weapon::Grenade;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -20,7 +21,10 @@ const STANDING_SPEED: f32 = 10.0;
 pub struct Usage {
     pub matches: u32,
     pub rounds: u32,
+    /// Deaths in play. Only these count below.
     pub deaths: u32,
+    /// The others: in the freeze time or after the round was decided.
+    pub deaths_out_of_play: u32,
 
     /// Thrown, in the order of `Grenade::ALL`: flash, smoke, HE, fire, decoy.
     pub thrown: [u32; 5],
@@ -78,10 +82,22 @@ pub const TABLE: [Line; 11] = [
     line("damage per molotov", 1, Usage::damage_per_fire),
     line("value of grenades lost per death ($)", 0, Usage::lost_value_per_death),
     line("seconds alive per round", 1, Usage::seconds_per_round),
-    line("average distance to nearest teammate", 0, Usage::nearest_teammate),
-    line("time over 1000 units from a teammate (%)", 0, |u| u.far_share() * 100.0),
-    line("time standing still (%)", 0, |u| u.standing_share() * 100.0),
+    line("distance to nearest teammate, while one is alive", 0, Usage::nearest_teammate),
+    line("  over 1000 units, % of that time", 0, |u| u.far_share() * 100.0),
+    line("standing still, % of the time alive", 0, |u| u.standing_share() * 100.0),
 ];
+
+impl Usage {
+    /// What the lines of `TABLE` are divided by.
+    pub fn basis(&self) -> String {
+        let [flash, smoke, he, fire, decoy] = self.thrown;
+        format!(
+            "{} rounds, {} deaths in play (left out: {} before or after); \
+             thrown: {flash} flashes, {smoke} smokes, {he} HEs, {fire} molotovs, {decoy} decoys",
+            self.rounds, self.deaths, self.deaths_out_of_play
+        )
+    }
+}
 
 fn ratio(a: f32, b: f32) -> f32 {
     if b > 0.0 {
@@ -154,6 +170,7 @@ impl Usage {
         self.matches += other.matches;
         self.rounds += other.rounds;
         self.deaths += other.deaths;
+        self.deaths_out_of_play += other.deaths_out_of_play;
         for (a, b) in self.thrown.iter_mut().zip(other.thrown) {
             *a += b;
         }
@@ -181,12 +198,17 @@ impl Usage {
     }
 }
 
-/// Only rounds where `include` says yes for the round and the player's side count.
+/// Only rounds count that the player played, as in `stats`, and where `include` says
+/// yes for the round and the player's side.
 pub fn compute(m: &Match, player: PlayerId, include: impl Fn(&Round, Side) -> bool) -> Usage {
     let mut u = Usage { matches: 1, ..Default::default() };
-    let counts: Vec<bool> =
-        m.rounds.iter().map(|r| r.side(player).is_some_and(|side| include(r, side))).collect();
-    let in_time = |round: usize, tick: i32| counts[round] && tick <= m.rounds[round].end_tick;
+    let counts: Vec<bool> = (0..m.rounds.len())
+        .map(|i| {
+            played(m, i, player)
+                && m.rounds[i].side(player).is_some_and(|s| include(&m.rounds[i], s))
+        })
+        .collect();
+    let in_time = |round: usize, tick: i32| counts[round] && m.rounds[round].in_play(tick);
 
     for (r, _) in m.rounds.iter().zip(&counts).filter(|(_, c)| **c) {
         u.rounds += 1;
@@ -226,6 +248,12 @@ pub fn compute(m: &Match, player: PlayerId, include: impl Fn(&Round, Side) -> bo
             }
         }
     }
+    u.deaths_out_of_play = m
+        .kills
+        .iter()
+        .filter(|k| k.victim == player && !in_time(k.round, k.tick))
+        .filter(|k| m.rounds[k.round].side(player).is_some_and(|s| include(&m.rounds[k.round], s)))
+        .count() as u32;
     for k in m.kills.iter().filter(|k| in_time(k.round, k.tick)) {
         if k.victim == player {
             u.deaths += 1;

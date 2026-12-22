@@ -3,6 +3,7 @@
 use crate::files::{file_name, for_each_match};
 use crate::AnyResult;
 use demo_analysis::review::{rank, review, Death, Mistake, Review};
+use serde::Serialize;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -47,9 +48,25 @@ pub fn run(demos: &[PathBuf], who: &str, json: bool, all_deaths: bool) -> AnyRes
     Ok(())
 }
 
+/// A review with the player's ranking in that match alone.
+#[derive(Serialize)]
+struct Ranked {
+    #[serde(flatten)]
+    review: Review,
+    ranking: Vec<Mistake>,
+}
+
 pub fn run_everyone(demos: &[PathBuf]) -> AnyResult {
-    let reviews: Vec<Review> = for_each_match(demos, None, |_, m, _| {
-        (0..m.players.len()).map(|p| review(m, p)).collect::<Vec<_>>()
+    let reviews: Vec<Ranked> = for_each_match(demos, None, |_, m, _| {
+        let all: Vec<Review> = (0..m.players.len()).map(|p| review(m, p)).collect();
+        all.iter()
+            .map(|mine| {
+                let others: Vec<Review> =
+                    all.iter().filter(|r| r.player != mine.player).cloned().collect();
+                let ranking = rank(std::slice::from_ref(mine), &others);
+                Ranked { review: mine.clone(), ranking }
+            })
+            .collect::<Vec<_>>()
     })?
     .into_iter()
     .flatten()
@@ -60,12 +77,12 @@ pub fn run_everyone(demos: &[PathBuf]) -> AnyResult {
 
 fn print_match(index: usize, files: &[String], r: &Review, all_deaths: bool) {
     println!(
-        "==== Match {} of {}: {}, {} rounds, {} deaths\n     {}\n",
+        "==== Match {} of {}: {}, {} rounds, {}\n     {}\n",
         index + 1,
         files.len(),
         r.map,
         r.rounds,
-        r.deaths.len(),
+        deaths_text(std::slice::from_ref(r)),
         files[index]
     );
     for d in &r.deaths {
@@ -74,8 +91,22 @@ fn print_match(index: usize, files: &[String], r: &Review, all_deaths: bool) {
         }
     }
     for f in &r.other_flags {
-        println!("Round {} (survived)", f.round);
+        println!("Round {} (alive when it was decided)", f.round);
         print_flag(f);
+    }
+}
+
+/// All deaths, and how many of them the rules judge.
+fn deaths_text(reviews: &[Review]) -> String {
+    let all: usize = reviews.iter().map(|r| r.deaths.len()).sum();
+    let judged: usize = reviews.iter().map(Review::judged).sum();
+    if all == judged {
+        format!("{all} deaths")
+    } else {
+        format!(
+            "{all} deaths, {judged} of them judged ({} in the freeze time or after the round was decided)",
+            all - judged
+        )
     }
 }
 
@@ -91,8 +122,8 @@ fn print_death(d: &Death) {
         d.team_alive,
         d.enemies_alive,
     );
-    if d.after_round {
-        println!("  The round was already decided.\n");
+    if !d.in_play {
+        println!("  Not in play (freeze time, or the round was already decided), so not judged.\n");
         return;
     }
     println!("  estimated cost: {:.0}% chance to win the round", d.cost * 100.0);
@@ -115,11 +146,11 @@ fn print_flag(f: &demo_analysis::review::Flag) {
 }
 
 fn print_ranking(ranking: &[Mistake], mine: &[Review]) {
-    let deaths: usize = mine.iter().map(|r| r.deaths.len()).sum();
     let rounds: usize = mine.iter().map(|r| r.rounds).sum();
     println!(
-        "==== Most costly recurring mistakes over {} matches, {rounds} rounds, {deaths} deaths\n",
-        mine.len()
+        "==== Most costly recurring mistakes over {} matches, {rounds} rounds\n     {}\n",
+        mine.len(),
+        deaths_text(mine)
     );
     println!(
         "Sorted by estimated cost, weighted by confidence. The cost is the win chance lost in"
@@ -137,7 +168,8 @@ fn print_ranking(ranking: &[Mistake], mine: &[Review]) {
             x.cost,
             x.score
         );
-        println!("   my rate {:.0}%, everyone else {:.0}%", x.rate * 100.0, x.others_rate * 100.0);
+        println!("   me {}, everyone else {}", x.mine, x.others);
+        println!("   out of: {}", x.out_of);
         for e in &x.examples {
             println!(
                 "   match {} round {}: {} (cost {:.0}%)",

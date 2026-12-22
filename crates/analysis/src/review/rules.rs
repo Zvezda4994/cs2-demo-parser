@@ -8,8 +8,8 @@ use super::*;
 use crate::stats::TRADE_SECONDS;
 use crate::weapon::{Grenade, Kind};
 
-/// Past this distance only 6% of the deaths in my data were traded. Under 450
-/// units it was 39%, in between 18%.
+/// Past this distance only 6% (10 of 157) of the deaths in my data were traded. Under
+/// 450 units it was 39% (62 of 157), in between 18% (34 of 184).
 pub const FAR: f32 = 1000.0;
 pub const NEAR: f32 = 450.0;
 
@@ -19,7 +19,7 @@ pub const FLASHED_SECONDS: f32 = 0.5;
 pub const PEEK_UNITS: f32 = 32.0;
 
 /// A shot counts as moving if at least half of its inaccuracy is from movement.
-/// 11% of the AK shots in my data are like that.
+/// 11% of the AK shots in my data are like that (402 of 3731).
 pub const MOVING_SHARE: f32 = 0.5;
 /// Only shots this close to the death are part of the last duel.
 pub const DUEL_SECONDS: f32 = 3.0;
@@ -102,7 +102,7 @@ fn untraded(ctx: &DeathContext) -> Option<Flag> {
          taking it from a spot with a way out."
     } else if nearest > NEAR {
         "The nearest teammate was in between: at this distance 18% of the deaths in my data were \
-         traded. Consider closing the gap first, or waiting until they can swing with you."
+         traded (34 of 184). Consider closing the gap first, or waiting until they can swing with you."
     } else {
         "Someone was near enough to trade but didn't. Consider saying that you are about to \
          peek, and peeking when they can swing with you."
@@ -150,7 +150,8 @@ fn far_from_teammates(ctx: &DeathContext) -> Option<Flag> {
             number("teammates alive", teammates.len() as u32),
         ],
         "Consider staying within about 450 units of a teammate when you expect a fight. In my \
-         data 39% of deaths at that distance were traded, and 6% beyond 1000 units.",
+         data 39% of deaths at that distance were traded (62 of 157), and 6% (10 of 157) beyond \
+         1000 units.",
     )
 }
 
@@ -497,12 +498,27 @@ mod tests {
         assert!(rules_of(&b.build()).is_empty());
     }
 
+    /// Disconnecting before the round starts is a death for the game.
+    #[test]
+    fn deaths_in_the_freeze_time_are_ignored() {
+        let mut b = Builder::new(&[T, T, Ct, Ct]);
+        b.round(Ct).kill(30.0, 2, 0);
+        let tick = b.m.rounds[0].freeze_end_tick - 100;
+        b.m.kills[0].tick = tick;
+        let mut m = b.build();
+        // The builder has no records of the freeze time.
+        m.ticks[0].insert(0, PlayerTick { tick: tick - 1, health: 100, ..Default::default() });
+        let r = review(&m, 0);
+        assert_eq!((r.deaths.len(), r.judged()), (1, 0));
+        assert_eq!(r.deaths[0].cost, 0.0);
+    }
+
     #[test]
     fn deaths_after_the_round_are_ignored() {
         let (mut b, place) = duel(1500.0);
         b.end_at(20.0);
         let r = review(&b.build_with(place), 0);
-        assert!(r.deaths[0].after_round && r.deaths[0].flags.is_empty());
+        assert!(!r.deaths[0].in_play && r.deaths[0].flags.is_empty());
         assert_eq!(r.deaths[0].cost, 0.0);
     }
 
@@ -663,6 +679,22 @@ mod tests {
             p.money_left = 5000;
         }))
         .contains("almost no grenades"));
+    }
+
+    /// The buy belongs to the round, also if the player dies when it is over.
+    #[test]
+    fn a_death_after_the_round_keeps_the_buy_flag() {
+        let mut b = Builder::new(&[T, T, Ct, Ct]);
+        b.round(Ct).kill(30.0, 2, 0);
+        b.end_at(20.0);
+        for (p, state) in b.m.rounds[0].players.iter_mut().enumerate() {
+            let state = state.as_mut().unwrap();
+            state.start_money = 4500;
+            (state.equipment_value, state.spent) = if p == 0 { (4500, 4000) } else { (500, 0) };
+        }
+        let r = review(&b.build(), 0);
+        assert!(!r.deaths[0].in_play && r.deaths[0].flags.is_empty());
+        assert_eq!(r.other_flags.iter().map(|f| f.rule).collect::<Vec<_>>(), [Rule::PoorBuy]);
     }
 
     #[test]

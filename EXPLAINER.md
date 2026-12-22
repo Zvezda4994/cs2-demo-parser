@@ -191,7 +191,12 @@ From 5v5 to 4v5: the odds are 0.8^3.6 = 0.45, a chance of 31%, so that death cos
 
 A mistake's score is the cost of its deaths times 1.0, 0.7 or 0.4 for the confidence. I
 also print how often everyone else in the same matches has the flag. That is the most
-useful number: most of my deaths are untraded, but so are everyone else's.
+useful number: 82% of my deaths that could have been traded were not (41 of 50), but for
+everyone else it is 80% (482 of 605).
+
+Each rate is a share of the deaths that its rule can judge. Nobody can trade the last one
+alive, so those deaths are not in the base of "untraded". At first they were, and since I
+am the last one alive more often than the others, it made me look better than them.
 
 ## Testing
 
@@ -257,8 +262,9 @@ Paths are small numbers from 0 up, so a list per level is direct indexing. A has
 hash a path for each of the millions of values.
 
 **Where does the 1000 units come from?**
-From my data: with a teammate within 450 units 39% of deaths were traded, up to 1000 units
-18%, beyond that 6%. The held-out match on another map gave 36, 13 and 7%. The other limits
+From my data: with a teammate within 450 units 39% of deaths were traded (62 of 157), up
+to 1000 units 18% (34 of 184), beyond that 6% (10 of 157). The held-out match on another
+map gave 36, 13 and 7% (14 of 39, 8 of 63, 4 of 55). The other limits
 are my judgement, and the docs say which are which.
 
 **Isn't that correlation?**
@@ -266,13 +272,19 @@ Yes. Players who are far away may be in worse situations anyway. That is why the
 "consider" and not "this was wrong".
 
 **How good is the win model?**
-Not very. Two numbers from 621 situations in three matches. Log loss is 0.55 on the held-out
+Not very. Two numbers from 618 situations in three matches. Log loss is 0.55 on the held-out
 match, 0.69 would be guessing. It is only there to rank mistakes.
 
 **What would you do with more time?**
 More demos first: four matches are too few to see if my habits change. Then map geometry, so
 that "too far" and "repeek" know about walls. Then check if the flagged habits go together
 with lost rounds.
+
+**Tell me about a bug you found late.**
+The review said "64 deaths" next to rates out of 63. Both numbers were right for different
+things, but following it up showed that two rules had the wrong base and that players who
+disconnect before a round were counted as dead in it. My oracle script compared which deaths
+were flagged and never the rates, so it could not see it. Now it does.
 
 **What are you least happy with?**
 The repeek rule. The demo only updates who has spotted whom about twice a second, so the rule

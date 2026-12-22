@@ -120,6 +120,14 @@ impl Round {
         self.players.get(player)?.as_ref().map(|p| p.side)
     }
 
+    /// Between the end of the freeze time and the moment the round was decided.
+    /// Someone who disconnects in the freeze time gets a death too, and that is not
+    /// play. The last round of a cut-off demo was never decided, so nothing in it
+    /// counts.
+    pub fn in_play(&self, tick: i32) -> bool {
+        (self.freeze_end_tick..=self.end_tick).contains(&tick)
+    }
+
     /// Everyone on a side.
     pub fn team(&self, side: Side) -> impl Iterator<Item = PlayerId> + '_ {
         self.players

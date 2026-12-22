@@ -22,12 +22,29 @@ pub struct Mistake {
     /// The same, with each flag weighted by its confidence. The list is sorted
     /// by this.
     pub score: f32,
-    /// How many of the deaths (for buys: rounds) have this flag, 0 to 1.
-    pub rate: f32,
-    /// The same number for everyone else in these matches.
-    pub others_rate: f32,
+    /// What `mine` and `others` are a share of, in words.
+    pub out_of: &'static str,
+    pub mine: Share,
+    /// The same for everyone else in these matches.
+    pub others: Share,
     /// The most expensive examples: match number, round, command, cost.
     pub examples: Vec<Example>,
+}
+
+/// A rate together with what it is made of, so that it is never shown without its
+/// base.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Share {
+    pub count: usize,
+    pub out_of: usize,
+    /// `count / out_of`, 0 to 1.
+    pub rate: f32,
+}
+
+impl std::fmt::Display for Share {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:.0}% ({} of {})", self.rate * 100.0, self.count, self.out_of)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,17 +63,17 @@ fn flags(review: &Review) -> impl Iterator<Item = (&Flag, f32)> {
     in_deaths.chain(review.other_flags.iter().map(|f| (f, 0.0)))
 }
 
-fn rate(reviews: &[Review], rule: Rule) -> f32 {
+fn share(reviews: &[Review], rule: Rule) -> Share {
     let count: usize =
         reviews.iter().map(|r| flags(r).filter(|(f, _)| f.rule == rule).count()).sum();
-    let chances: usize = reviews
+    let out_of: usize = reviews
         .iter()
         .map(|r| match rule {
             Rule::PoorBuy => r.rounds,
-            _ => r.deaths.iter().filter(|d| !d.after_round).count(),
+            _ => r.deaths.iter().filter(|d| rule.judges(d)).count(),
         })
         .sum();
-    count as f32 / chances.max(1) as f32
+    Share { count, out_of, rate: count as f32 / out_of.max(1) as f32 }
 }
 
 /// `mine` has one review per match, `others` has the reviews of everyone else in
@@ -93,8 +110,9 @@ pub fn rank(mine: &[Review], others: &[Review]) -> Vec<Mistake> {
                 recurring: examples.len() >= RECURRING,
                 cost: examples.iter().map(|e| e.cost).sum(),
                 score: examples.iter().map(|e| e.cost * e.confidence.weight()).sum(),
-                rate: rate(mine, rule),
-                others_rate: rate(others, rule),
+                out_of: rule.out_of(),
+                mine: share(mine, rule),
+                others: share(others, rule),
                 examples: examples.into_iter().take(3).collect(),
             })
         })
@@ -126,11 +144,40 @@ mod tests {
 
         assert_eq!(ranking[0].rule, Rule::UntradedDeath);
         assert_eq!((ranking[0].count, ranking[0].matches, ranking[0].recurring), (4, 2, true));
-        assert_eq!((ranking[0].rate, ranking[0].others_rate), (1.0, 0.0));
+        assert_eq!(ranking[0].mine, Share { count: 4, out_of: 4, rate: 1.0 });
+        // Nobody else died.
+        assert_eq!(ranking[0].others, Share { count: 0, out_of: 0, rate: 0.0 });
         // Same deaths, same cost, but less confidence.
         assert_eq!(ranking[1].rule, Rule::FarFromTeammates);
         assert_eq!(ranking[0].cost, ranking[1].cost);
         assert!(ranking[0].score > ranking[1].score);
+    }
+
+    /// Three deaths: one that all rules judge, one as the last of the team, and one
+    /// after the round was decided.
+    #[test]
+    fn every_rate_counts_only_what_its_rule_can_judge() {
+        let mut b = Builder::new(&[Side::T, Side::T, Side::Ct, Side::Ct]);
+        b.round(Side::Ct).kill(30.0, 2, 0);
+        b.round(Side::Ct).kill(20.0, 2, 1).kill(30.0, 2, 0);
+        b.round(Side::Ct).kill(30.0, 2, 0);
+        b.end_at(20.0);
+        let m = b.build_with(|p, t| {
+            t.pos[0] = p as f32 * 1500.0;
+            t.utility = [1, 1, 1, 0, 0];
+        });
+        let mine = [review(&m, 0)];
+        assert_eq!((mine[0].deaths.len(), mine[0].judged()), (3, 2));
+        assert_eq!(mine[0].deaths[1].nearest_teammate, None);
+        let of = |rule| {
+            let s = share(&mine, rule);
+            (s.count, s.out_of)
+        };
+        assert_eq!(of(Rule::UntradedDeath), (1, 1));
+        assert_eq!(of(Rule::FarFromTeammates), (1, 1));
+        assert_eq!(of(Rule::UnusedUtility), (2, 2));
+        assert_eq!(of(Rule::PoorBuy).1, 3);
+        assert_eq!(share(&mine, Rule::UntradedDeath).to_string(), "100% (1 of 1)");
     }
 
     #[test]

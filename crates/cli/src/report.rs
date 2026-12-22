@@ -77,17 +77,24 @@ fn page(m: &Match, me: PlayerId) -> String {
         "<h2>What cost the most</h2>\n<p class=\"muted small\">Sorted by estimated cost, weighted \
           by confidence. The cost is the chance to win the round that was lost in the deaths with \
           this flag, in rounds. A death can have several flags, so the costs can't be added \
-          up, and they don't prove that the mistake lost the round.</p>\n";
+          up, and they don't prove that the mistake lost the round. Under each rule it says \
+          what the rates are a share of.</p>\n";
     h += &mistakes(&ranking);
     h += "<h2>Deaths</h2>\n<p class=\"muted small\">The flags come from simple rules. They mean \
           \"look at this again\", not \"this was wrong\". Click a command to copy it, then paste it \
           into the game's console while the demo is playing.</p>\n";
+    h += &format!(
+        "<p class=\"muted small\">{} deaths, {} of them in play, which is after the freeze time and before the \
+         round was decided. The rules judge only those.</p>\n",
+        mine.deaths.len(),
+        mine.judged()
+    );
     for d in &mine.deaths {
         h += &death(m, d);
     }
     for f in &mine.other_flags {
         h += &format!(
-            "<div class=\"card inside\"><div><b>Round {}</b>, survived</div>{}</div>\n",
+            "<div class=\"card inside\"><div><b>Round {}</b>, alive when it was decided</div>{}</div>\n",
             f.round,
             flag(f)
         );
@@ -101,9 +108,9 @@ fn page(m: &Match, me: PlayerId) -> String {
 fn tiles(s: &Stats) -> String {
     let tiles = [
         ("kills / deaths / assists", format!("{}/{}/{}", s.kills, s.deaths, s.assists)),
-        ("damage per round", format!("{:.1}", s.adr())),
-        ("KAST", format!("{:.0}%", s.kast() * 100.0)),
-        ("headshots", format!("{:.0}%", s.headshot_rate() * 100.0)),
+        ("damage per round played", format!("{:.1}", s.adr())),
+        ("KAST rounds", format!("{} of {}", s.kast_rounds, s.rounds)),
+        ("kills with a headshot", format!("{} of {}", s.headshots, s.kills)),
         (
             "opening duels won",
             format!("{} of {}", s.opening_kills, s.opening_kills + s.opening_deaths),
@@ -154,15 +161,16 @@ fn mistakes(ranking: &[Mistake]) -> String {
         .map(|x| {
             let few = if x.recurring { "" } else { " (too few to call it a habit)" };
             format!(
-                "<tr><td class=\"wrap\">{}{few}<br><span class=\"small muted\">{}</span></td>\
-                 <td>{}</td><td>{:.1}</td><td>{:.1}</td><td>{:.0}%</td><td>{:.0}%</td></tr>\n",
+                "<tr><td class=\"wrap\">{}{few}<br><span class=\"small muted\">Out of: {}.<br>{}</span></td>\
+                 <td>{}</td><td>{:.1}</td><td>{:.1}</td><td>{}</td><td>{}</td></tr>\n",
                 x.title,
+                x.out_of,
                 escape(x.limits),
                 x.count,
                 x.cost,
                 x.score,
-                x.rate * 100.0,
-                x.others_rate * 100.0
+                x.mine,
+                x.others
             )
         })
         .collect();
@@ -194,8 +202,8 @@ fn death(m: &Match, d: &Death) -> String {
         if d.bomb_planted { " with the bomb planted" } else { "" },
         escape(&d.killer_weapon),
     );
-    if d.after_round {
-        return h + "<span class=\"chip\">after the round was decided</span></summary></details>\n";
+    if !d.in_play {
+        return h + "<span class=\"chip\">not in play, not judged</span></summary></details>\n";
     }
     h += &format!("<span class=\"chip\">cost about {:.0}%</span>", d.cost * 100.0);
     for f in &d.flags {
@@ -269,10 +277,13 @@ fn utility_and_positions(m: &Match, me: PlayerId) -> String {
         })
         .collect();
     format!(
-        "<h2>Utility and positions</h2>\n<div class=\"two\">\n<div class=\"card scroll\"><table>\n\
+        "<h2>Utility and positions</h2>\n<p class=\"muted small\">Me: {}.<br>Others together: \
+         {}.<br>Kills and deaths by place are those in play.</p>\n<div class=\"two\">\n<div class=\"card scroll\"><table>\n\
          <tr><th></th><th>me</th><th>others</th></tr>\n{rows}</table></div>\n\
          <div class=\"card scroll\"><table>\n<tr><th>place</th><th>time</th><th>kills</th>\
-         <th>deaths</th></tr>\n{places}</table></div>\n</div>\n"
+         <th>deaths</th></tr>\n{places}</table></div>\n</div>\n",
+        mine.basis(),
+        others.basis()
     )
 }
 
@@ -283,14 +294,15 @@ fn heatmaps(m: &Match, me: PlayerId) -> String {
          <div class=\"maps\">\n",
     );
     for (title, what) in [
-        ("My deaths", What::Deaths),
-        ("Where I stood for my kills", What::Kills),
-        ("Seconds I spent there", What::Time),
-        ("Where my grenades went off", What::Utility),
+        ("deaths in play", What::Deaths),
+        ("kills in play, where I stood", What::Kills),
+        ("seconds alive", What::Time),
+        ("grenades, where they went off", What::Utility),
     ] {
         let mut map = Heatmap::default();
         map.add(m, me, what, None);
-        h += &format!("<figure class=\"card\"><h3>{title}</h3>\n{}</figure>\n", map.svg(""));
+        let (total, picture) = (map.total(), map.svg(""));
+        h += &format!("<figure class=\"card\"><h3>{total:.0} {title}</h3>\n{picture}</figure>\n");
     }
     h + "</div>\n"
 }
@@ -306,11 +318,12 @@ fn scoreboard(m: &Match, me: PlayerId, all: &[Stats]) -> String {
         .map(|&p| {
             let s = &all[p];
             format!(
-                "<tr{}><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{:.1}</td>\
+                "<tr{}><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{:.1}</td>\
                  <td>{:.0}%</td><td>{}-{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
                 if p == me { " class=\"me\"" } else { "" },
                 escape(&m.players[p].name),
                 if is_mine(p) { "mine" } else { "enemy" },
+                s.rounds,
                 s.kills,
                 s.deaths,
                 s.assists,
@@ -325,8 +338,9 @@ fn scoreboard(m: &Match, me: PlayerId, all: &[Stats]) -> String {
         })
         .collect();
     format!(
-        "<h2>Everyone</h2>\n<div class=\"card scroll\"><table>\n<tr><th>player</th><th>team</th>\
-         <th>K</th><th>D</th><th>A</th><th>ADR</th><th>KAST</th><th>opening duels</th><th>trades</th>\
+        "<h2>Everyone</h2>\n<p class=\"muted small\">ADR and KAST are per round played. D has \
+         every death, as on the scoreboard, also those out of play.</p>\n<div class=\"card scroll\"><table>\n<tr><th>player</th><th>team</th>\
+         <th>rounds</th><th>K</th><th>D</th><th>A</th><th>ADR</th><th>KAST</th><th>opening duels</th><th>trades</th>\
          <th>clutches</th><th>utility damage</th></tr>\n{rows}</table></div>\n"
     )
 }

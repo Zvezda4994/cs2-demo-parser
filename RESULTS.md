@@ -58,13 +58,15 @@ Share of deaths that were traded, by distance to the nearest teammate:
 
 | | under 450 units | 450 to 1000 | over 1000 |
 | --- | ---: | ---: | ---: |
-| dev (498 deaths with a teammate alive) | 39% | 18% | 6% |
-| holdout (157 deaths) | 36% | 13% | 7% |
+| dev, 498 deaths | 39% (62 of 157) | 18% (34 of 184) | 6% (10 of 157) |
+| holdout, 157 deaths | 36% (14 of 39) | 13% (8 of 63) | 7% (4 of 55) |
+
+These are deaths in play, to an enemy, with a teammate alive.
 
 The same picture on a different map, so the 1000 unit limit looks reasonable.
 
-The win chance formula is weaker. Its log loss on the holdout is 0.554. A coin flip
-has 0.693, and on the demos it was fitted on it had 0.478. T won 16 of 24 rounds on
+The win chance formula is weaker. Its log loss on the holdout (196 situations) is 0.554. A coin flip
+has 0.693, and on the demos it was fitted on (618 situations) it had 0.482. T won 16 of 24 rounds on
 that map and the formula doesn't know about maps. I only use it to rank mistakes.
 
 ## Speed

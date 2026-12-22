@@ -49,14 +49,17 @@ pub fn cost(own: usize, enemies: usize, side: Side, planted: bool, traded: bool)
 }
 
 /// Living players of a round at a tick, as (T, CT). Everyone who dies in the
-/// tick itself still counts as alive.
+/// tick itself still counts as alive, and so does everyone who left in the freeze
+/// time but was back when it ended.
 pub fn alive_at(m: &Match, round: usize, tick: i32) -> (usize, usize) {
     let r = &m.rounds[round];
     let count = |side| {
         r.team(side)
             .filter(|&p| played(m, round, p))
             .filter(|&p| {
-                !m.kills.iter().any(|k| k.round == round && k.victim == p && k.tick < tick)
+                !m.kills.iter().any(|k| {
+                    k.victim == p && k.round == round && k.tick < tick && r.in_play(k.tick)
+                })
             })
             .count()
     };
@@ -77,7 +80,8 @@ pub fn situations(m: &Match) -> Vec<Situation> {
     let mut out = Vec::new();
     for (i, r) in m.rounds.iter().enumerate() {
         let Some(winner) = r.winner else { continue };
-        let deaths = m.kills.iter().filter(|k| k.round == i && k.tick < r.end_tick);
+        let deaths =
+            m.kills.iter().filter(|k| k.round == i && k.tick < r.end_tick && r.in_play(k.tick));
         let mut ticks: Vec<i32> = deaths.map(|k| k.tick + 1).collect();
         ticks.push(r.freeze_end_tick + 1);
         ticks.extend(r.plant.map(|p| p.tick + 1));
@@ -97,6 +101,7 @@ pub fn situations(m: &Match) -> Vec<Situation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::Builder;
 
     #[test]
     fn model_makes_sense() {
@@ -111,6 +116,21 @@ mod tests {
                 assert!((0.0..=1.0).contains(&t_wins(t, ct, true)));
             }
         }
+    }
+
+    #[test]
+    fn back_before_the_round_started() {
+        let mut b = Builder::new(&[Side::T, Side::T, Side::Ct]);
+        b.round(Side::T).kill(10.0, 2, 0).kill(20.0, 2, 1);
+        b.m.kills[0].tick = b.m.rounds[0].freeze_end_tick - 100;
+        let m = b.build_with(|_, _| {});
+        let (first, later) = (m.rounds[0].freeze_end_tick + 1, m.kills[1].tick + 1);
+        // The builder stops the records of player 0 at the death, so put them back.
+        let mut m = m;
+        m.ticks[0] = m.ticks[2].clone();
+        assert_eq!(alive_at(&m, 0, first), (2, 1));
+        assert_eq!(alive_at(&m, 0, later), (1, 1));
+        assert_eq!(situations(&m).len(), 2);
     }
 
     #[test]

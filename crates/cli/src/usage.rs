@@ -33,12 +33,15 @@ pub fn run(demos: &[PathBuf], who: &str, side: Option<Side>, as_json: bool) -> A
 
 fn print(mine: &Usage, others: &Usage) {
     println!("{} matches, {} rounds. Others: everyone else in them.\n", mine.matches, mine.rounds);
-    println!("{:<42} {:>8} {:>8}", "", "me", "others");
+    println!("me:     {}", mine.basis());
+    println!("others: {}\n", others.basis());
+    println!("{:<48} {:>8} {:>8}", "", "me", "others");
     for line in usage::TABLE {
         let (a, b, digits) = ((line.value)(mine), (line.value)(others), line.digits);
-        println!("{:<42} {a:>8.digits$} {b:>8.digits$}", line.name);
+        println!("{:<48} {a:>8.digits$} {b:>8.digits$}", line.name);
     }
-    println!("\n{:<24} {:>8} {:>6} {:>6}", "place", "time", "kills", "deaths");
+    println!("\nKills and deaths in play:");
+    println!("{:<24} {:>8} {:>6} {:>6}", "place", "time", "kills", "deaths");
     for (name, p) in mine.busiest_places().into_iter().take(12) {
         let name = if name.is_empty() { "(no name)" } else { name };
         println!("{name:<24} {:>6.0} s {:>6} {:>6}", p.seconds, p.kills, p.deaths);
@@ -80,11 +83,17 @@ pub fn heatmaps(
         let path = folder.join(file);
         let content = if as_json {
             serde_json::to_string(&json!({
-                "map": name, "matches": matches, "what": what, "cell_size": demo_analysis::heatmap::CELL,
+                "map": name, "matches": matches, "what": what, "total": map.total(), "cell_size": demo_analysis::heatmap::CELL,
                 "cells": map.cells.iter().map(|(c, v)| json!([c.0, c.1, v])).collect::<Vec<_>>(),
             }))?
         } else {
-            map.svg(&format!("{who}: {what_name}{side_name}, {name}, {matches} matches"))
+            let total = match what {
+                What::Time => format!("{:.0} seconds alive", map.total()),
+                What::Kills => format!("{:.0} kills in play", map.total()),
+                What::Deaths => format!("{:.0} deaths in play", map.total()),
+                What::Utility => format!("{:.0} grenades", map.total()),
+            };
+            map.svg(&format!("{who}{side_name}: {total}, {name}, {matches} matches"))
         };
         std::fs::write(&path, content)
             .map_err(|e| format!("can't write {}: {e}", path.display()))?;

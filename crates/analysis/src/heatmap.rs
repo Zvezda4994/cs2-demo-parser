@@ -77,7 +77,11 @@ impl Heatmap {
                 }
             }
             What::Kills | What::Deaths => {
-                for k in m.kills.iter().filter(|k| fits(k.round, k.tick)) {
+                for k in m
+                    .kills
+                    .iter()
+                    .filter(|k| fits(k.round, k.tick) && m.rounds[k.round].in_play(k.tick))
+                {
                     let mine = match what {
                         What::Deaths => k.victim == player,
                         _ => k.attacker == Some(player) && !k.friendly,
@@ -102,6 +106,11 @@ impl Heatmap {
         for (c, amount) in other.cells {
             *self.cells.entry(c).or_default() += amount;
         }
+    }
+
+    /// Everything in the picture added up: seconds, kills, deaths or grenades.
+    pub fn total(&self) -> f32 {
+        self.cells.values().sum()
     }
 
     /// Smallest and largest column and row, or None if there is nothing.
@@ -200,6 +209,9 @@ mod tests {
         // Below zero has to round down, not to zero.
         assert_eq!(map(0, What::Deaths, None), [((1, -1), 1.0)]);
         assert_eq!(map(0, What::Time, None), [((1, -1), 10.0)]);
+        let mut time = Heatmap::default();
+        time.add(&m, 0, What::Time, None);
+        assert_eq!(time.total(), 10.0);
         assert_eq!(map(1, What::Kills, None), [((10, 0), 1.0)]);
         assert_eq!(map(1, What::Kills, Some(Side::T)), []);
         assert_eq!(map(1, What::Deaths, None), []);
