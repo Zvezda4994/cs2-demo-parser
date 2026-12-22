@@ -6,7 +6,7 @@ so this says nothing about older builds or tournament demos.
 
 ## The held-out demo
 
-I ran it once with commit `35005d8`, after all rules and thresholds were fixed. What
+I ran it once with commit `af6ee61`, after all rules and thresholds were fixed. What
 I had seen of it before: when I set up the oracle on the first day I printed the map,
 the build and the number of kills and rounds for all four files.
 
