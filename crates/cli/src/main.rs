@@ -3,10 +3,13 @@
 mod files;
 mod matches;
 mod raw;
+mod report;
 mod review;
 mod stats;
+mod usage;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use demo_analysis::heatmap::What;
 use demo_analysis::model::Side;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -24,6 +27,25 @@ struct Cli {
 enum SideArg {
     T,
     Ct,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum WhatArg {
+    Time,
+    Kills,
+    Deaths,
+    Utility,
+}
+
+impl From<WhatArg> for What {
+    fn from(what: WhatArg) -> What {
+        match what {
+            WhatArg::Time => What::Time,
+            WhatArg::Kills => What::Kills,
+            WhatArg::Deaths => What::Deaths,
+            WhatArg::Utility => What::Utility,
+        }
+    }
 }
 
 impl From<SideArg> for Side {
@@ -90,6 +112,43 @@ enum Command {
         #[arg(long, conflicts_with_all = ["player", "all"])]
         everyone: bool,
     },
+    /// How a player uses utility and where they stand, next to everyone else
+    Usage {
+        #[arg(required = true)]
+        demos: Vec<PathBuf>,
+        #[arg(long, default_value = "zvezda")]
+        player: String,
+        #[arg(long)]
+        side: Option<SideArg>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Draw where something happened, one picture per map
+    Heatmap {
+        #[arg(required = true)]
+        demos: Vec<PathBuf>,
+        #[arg(long, default_value = "zvezda")]
+        player: String,
+        #[arg(long, default_value = "deaths")]
+        what: WhatArg,
+        #[arg(long)]
+        side: Option<SideArg>,
+        /// Folder for the pictures
+        #[arg(long, default_value = "out")]
+        out: PathBuf,
+        /// Write the numbers as JSON instead of a picture
+        #[arg(long)]
+        json: bool,
+    },
+    /// Write one match with my review as a web page
+    Report {
+        demo: PathBuf,
+        #[arg(long, default_value = "zvezda")]
+        player: String,
+        /// The file to write. Without this it goes to out/<name of the demo>.html
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Print the record of every tick as CSV: position, angles, velocity, health, money...
     Ticks {
         demo: PathBuf,
@@ -112,6 +171,13 @@ fn run(cli: Cli) -> AnyResult {
         }
         Command::Review { demos, everyone: true, .. } => review::run_everyone(&demos),
         Command::Review { demos, player, json, all, .. } => review::run(&demos, &player, json, all),
+        Command::Usage { demos, player, side, json } => {
+            usage::run(&demos, &player, side.map(Side::from), json)
+        }
+        Command::Heatmap { demos, player, what, side, out, json } => {
+            usage::heatmaps(&demos, &player, what.into(), side.map(Side::from), &out, json)
+        }
+        Command::Report { demo, player, out } => report::run(&demo, &player, out),
         Command::Ticks { demo, player, every } => {
             matches::print_ticks(&demo, player.as_deref(), every)
         }

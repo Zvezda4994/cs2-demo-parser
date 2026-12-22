@@ -2,11 +2,13 @@
 //! everything else works on that.
 
 pub mod collect;
+pub mod heatmap;
 pub mod model;
 pub mod review;
 pub mod stats;
 #[cfg(test)]
 mod testing;
+pub mod usage;
 pub mod weapon;
 pub mod winprob;
 

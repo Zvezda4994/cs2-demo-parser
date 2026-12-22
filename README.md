@@ -43,6 +43,9 @@ cs2demo match match.dem                      the whole match as JSON
 cs2demo match match.dem --player zvezda      only what involves one player
 cs2demo stats *.dem --player zvezda          K/D, ADR, KAST, opening duels, trades, clutches
 cs2demo review *.dem --player zvezda         my deaths, with flags, and my worst habits
+cs2demo usage *.dem --player zvezda          grenades and positions, next to everyone else
+cs2demo heatmap *.dem --what deaths          SVG pictures per map, in the folder out
+cs2demo report match.dem --player zvezda     a web page with everything about one match
 cs2demo ticks match.dem --player zvezda      every tick as CSV
 cs2demo events match.dem                     raw game events
 cs2demo props match.dem CCSPlayerPawn.m_iHealth    raw entity fields

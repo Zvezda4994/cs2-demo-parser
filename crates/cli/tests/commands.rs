@@ -103,3 +103,45 @@ fn folders_and_patterns() {
     let out = review(folder.join("a*.dem"));
     assert_eq!(json(&out)["files"], serde_json::json!(["a.dem"]));
 }
+
+#[test]
+fn usage_table_and_json() {
+    let out = text(&run("usage", "usage", &["--player", "alpha"]));
+    assert!(out.contains("1 matches, 2 rounds") && out.contains("Spawn"), "{out}");
+    let out = json(&run("usage_json", "usage", &["--player", "alpha", "--json"]));
+    // One flash in the match, and it blinded one enemy for 2 seconds.
+    assert_eq!(out["mine"]["thrown"], serde_json::json!([1, 0, 0, 0, 0]));
+    assert_eq!(out["mine"]["enemy_blind_seconds"], 2.0);
+    let ct = json(&run("usage_ct", "usage", &["--player", "alpha", "--json", "--side", "ct"]));
+    assert_eq!(ct["mine"]["rounds"], 0);
+}
+
+fn folder(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)
+}
+
+#[test]
+fn heatmap_files() {
+    let out = folder("heatmaps");
+    let options = ["--player", "alpha", "--out", out.to_str().unwrap()];
+    text(&run("heatmap", "heatmap", &options));
+    assert!(std::fs::read_to_string(out.join("de_test_deaths.svg")).unwrap().starts_with("<svg"));
+    text(&run("heatmap_json", "heatmap", &[&options[..], &["--json", "--side", "t"]].concat()));
+    let file = std::fs::read_to_string(out.join("de_test_deaths_T.json")).unwrap();
+    let map: Json = serde_json::from_str(&file).unwrap();
+    // Alpha died at x = 384 in the first round and at 0 in the second one.
+    assert_eq!(map["cells"], serde_json::json!([[0, 0, 1.0], [6, 0, 1.0]]));
+}
+
+#[test]
+fn web_report() {
+    let path = folder("report").join("page.html");
+    text(&run("report", "report", &["--player", "bravo", "--out", path.to_str().unwrap()]));
+    let page = std::fs::read_to_string(path).unwrap();
+    for part in ["<h1>Bravo on de_test</h1>", "1 rounds won, 1 lost", "demo_gototick 1780"] {
+        assert!(page.contains(part), "{part}");
+    }
+    // Nothing is loaded from somewhere else.
+    let links = page.matches("http").count();
+    assert_eq!(links, page.matches("http://www.w3.org/2000/svg").count());
+}

@@ -161,3 +161,32 @@ The oracle script works out three rules (untraded, far, unused utility) again fr
 the oracle's data for every death of every player and gets the same deaths. The
 other rules only have unit tests with made-up situations and the flags I looked at
 by hand.
+
+## 17. Only change what is measurably faster
+
+I kept three of six speedups. The others made no difference or made it slower, and
+code that is harder to read has to earn that. The numbers are in RESULTS.md.
+
+## 18. Utility and positions
+
+- A flash counts if the enemy is blind for at least a second. Shorter ones hardly
+  change a fight.
+- The game counts flashed enemies too. My count without the one second limit is up to
+  3 higher per player and match. I tried limits from 0 to 2 seconds, with and without
+  dead players and time after the round. None gives the same numbers, so I don't know
+  the game's definition and don't claim to have it.
+- Kills in the table of places count where I stood, not where the enemy was. I want to
+  know which spots work for me.
+- "Others" adds up everyone else in the same matches, teammates and enemies.
+
+## 19. Heatmaps without a map picture
+
+The radar pictures belong to Valve and are not in the demo. I draw every square that
+any player walked on in grey, which gives the shape of the map. Height is ignored, so
+the two floors of Nuke or Vertigo end up in one picture.
+
+## 20. The web report
+
+One HTML file with the styles and pictures in it. It loads nothing from the internet,
+so it can be opened from disk. Player names are chosen by strangers and are escaped
+everywhere. Reports contain those names, so they go to `out/`, which git ignores.

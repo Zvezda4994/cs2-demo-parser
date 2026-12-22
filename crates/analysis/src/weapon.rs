@@ -1,5 +1,6 @@
 //! Weapon ids and what kind of weapon they are.
 
+use crate::model::Side;
 use serde::{Serialize, Serializer};
 
 /// The item definition index that the game uses. 0 means no weapon.
@@ -41,6 +42,16 @@ impl Grenade {
             Grenade::He => "HE",
             Grenade::Fire => "molotov",
             Grenade::Decoy => "decoy",
+        }
+    }
+
+    pub fn price(self, side: Side) -> i32 {
+        match (self, side) {
+            (Grenade::Flash, _) => 200,
+            (Grenade::Smoke | Grenade::He, _) => 300,
+            (Grenade::Fire, Side::T) => 400,
+            (Grenade::Fire, Side::Ct) => 500,
+            (Grenade::Decoy, _) => 50,
         }
     }
 }

@@ -233,16 +233,6 @@ fn shot_while_moving(ctx: &DeathContext) -> Option<Flag> {
     )
 }
 
-fn price(grenade: Grenade, side: Side) -> i32 {
-    match (grenade, side) {
-        (Grenade::Flash, _) => 200,
-        (Grenade::Smoke | Grenade::He, _) => 300,
-        (Grenade::Fire, Side::T) => 400,
-        (Grenade::Fire, Side::Ct) => 500,
-        (Grenade::Decoy, _) => 50,
-    }
-}
-
 /// Died with `MANY_GRENADES` or more, not counting decoys, later than
 /// `EARLY_SECONDS` into the round.
 fn unused_utility(ctx: &DeathContext) -> Option<Flag> {
@@ -252,7 +242,7 @@ fn unused_utility(ctx: &DeathContext) -> Option<Flag> {
     if count < MANY_GRENADES || ctx.time() < EARLY_SECONDS {
         return None;
     }
-    let value: i32 = carried.iter().map(|&(g, n)| price(g, ctx.side) * i32::from(n)).sum();
+    let value: i32 = carried.iter().map(|&(g, n)| g.price(ctx.side) * i32::from(n)).sum();
     let names: Vec<String> = carried
         .iter()
         .map(|(g, n)| if *n > 1 { format!("{n} {}", g.name()) } else { g.name().to_string() })
