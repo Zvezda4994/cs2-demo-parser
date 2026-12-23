@@ -4,7 +4,8 @@
 
 use demo_parser::proto::{CsvcMsgServerInfo, SvcMessages};
 use demo_parser::{
-    DemoParser, DemoState, EntityChange, FieldPath, GameEvent, ParseError, Value, Visitor,
+    DemoParser, DemoState, DemoStream, EntityChange, FieldPath, GameEvent, ParseError, Value,
+    Visitor,
 };
 use prost::Message;
 use test_demo::writer::*;
@@ -126,4 +127,40 @@ fn small_files_can_not_use_up_the_memory() -> demo_parser::Result<()> {
     let Err(ParseError::AtTick { source, .. }) = run(&data) else { panic!("no error") };
     assert!(matches!(*source, ParseError::TooLarge(..)), "{source}");
     Ok(())
+}
+
+/// The browser gets the file in pieces. Where they are cut must not matter.
+#[test]
+fn pieces_of_any_size_give_the_same() -> Result<(), ParseError> {
+    let data = test_demo::match_file();
+    let mut whole = Log::default();
+    DemoParser::new(&data)?.run(&mut whole)?;
+    for size in [1, 7, 16, 17, 4096, data.len()] {
+        let (mut stream, mut log) = (DemoStream::default(), Log::default());
+        for piece in data.chunks(size) {
+            stream.push(piece, &mut log)?;
+        }
+        stream.finish()?;
+        assert_eq!(
+            (log.packets, log.created, log.deleted),
+            (whole.packets, whole.created, whole.deleted)
+        );
+        assert_eq!(log.events, whole.events);
+        assert_eq!(stream.state().packets, whole.packets);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_stream_that_ends_too_early() {
+    let data = test_demo::match_file();
+    let end = |bytes: &[u8]| {
+        let mut stream = DemoStream::default();
+        stream.push(bytes, &mut Log::default()).and_then(|()| stream.finish())
+    };
+    assert!(end(&data).is_ok());
+    assert!(matches!(end(&data[..data.len() / 2]), Err(ParseError::AtTick { .. })));
+    assert!(matches!(end(b""), Err(ParseError::BadMagic)));
+    assert!(matches!(end(&data[..12]), Err(ParseError::UnexpectedEof(_))));
+    assert!(matches!(end(b"not a demo, but long enough"), Err(ParseError::BadMagic)));
 }

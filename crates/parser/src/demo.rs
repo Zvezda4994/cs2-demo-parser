@@ -4,7 +4,7 @@ use crate::bits::BitReader;
 use crate::entity::{Baselines, Class, DecodeContext, Entities, EntityChange};
 use crate::error::{ParseError, Result};
 use crate::event::{EventTypes, GameEvent};
-use crate::frame::FrameReader;
+use crate::frame::{parse_frame, parse_header, Frame, FrameReader, Parsed, HEADER_SIZE};
 use crate::proto::*;
 use crate::schema::Schema;
 use crate::string_table::{StringTables, TableChange};
@@ -57,8 +57,8 @@ pub struct DemoState {
     pub packets: usize,
 }
 
-pub struct DemoParser<'a> {
-    frames: FrameReader<'a>,
+/// Decodes frames one after the other. It does not care where they come from.
+struct Decoder {
     state: DemoState,
     class_id_bits: u32,
     baselines: Baselines,
@@ -77,21 +77,19 @@ fn decode<M: Message + Default>(data: &[u8], what: &'static str) -> Result<M> {
     M::decode(data).map_err(|e| ParseError::Protobuf(what, e))
 }
 
+/// Parses a demo that is in memory.
+pub struct DemoParser<'a> {
+    frames: FrameReader<'a>,
+    decoder: Decoder,
+}
+
 impl<'a> DemoParser<'a> {
     pub fn new(data: &'a [u8]) -> Result<Self> {
-        Ok(DemoParser {
-            frames: FrameReader::new(data)?,
-            state: DemoState { tick: -1, tick_interval: 1.0 / 64.0, ..Default::default() },
-            class_id_bits: 0,
-            baselines: Baselines::default(),
-            event_types: EventTypes::default(),
-            changes: Vec::new(),
-            held_back: Vec::new(),
-        })
+        Ok(DemoParser { frames: FrameReader::new(data)?, decoder: Decoder::new() })
     }
 
     pub fn state(&self) -> &DemoState {
-        &self.state
+        &self.decoder.state
     }
 
     /// Parses the whole demo. After an error the visitor still has everything
@@ -104,13 +102,116 @@ impl<'a> DemoParser<'a> {
     /// Parses one frame. Returns false at the end of the demo.
     pub fn step(&mut self, visitor: &mut impl Visitor) -> Result<bool> {
         let Some(frame) = self.frames.next() else { return Ok(false) };
-        let frame = frame.map_err(|e| e.at_tick(self.state.tick))?;
-        self.state.tick = frame.tick;
-        self.frame(&frame, visitor).map_err(|e| e.at_tick(frame.tick))?;
+        let frame = frame.map_err(|e| e.at_tick(self.decoder.state.tick))?;
+        self.decoder.step(&frame, visitor)?;
         Ok(true)
     }
+}
 
-    fn frame(&mut self, frame: &crate::frame::Frame, visitor: &mut impl Visitor) -> Result<()> {
+/// Parses a demo that arrives in pieces, for when the whole file should not be in
+/// memory. It keeps only the bytes of a frame that is not complete yet.
+///
+/// ```
+/// # struct Nothing;
+/// # impl demo_parser::Visitor for Nothing {}
+/// let file: &[u8] = &test_demo::match_file();
+/// let mut stream = demo_parser::DemoStream::default();
+/// for piece in file.chunks(1000) {
+///     stream.push(piece, &mut Nothing)?;
+/// }
+/// stream.finish()?;
+/// assert_eq!(stream.state().header.map_name(), "de_test");
+/// # Ok::<(), demo_parser::ParseError>(())
+/// ```
+pub struct DemoStream {
+    decoder: Decoder,
+    waiting: Vec<u8>,
+    /// Offset of `waiting` in the file.
+    offset: usize,
+    /// After `DEM_Stop` or an error nothing more is read.
+    done: bool,
+}
+
+impl Default for DemoStream {
+    fn default() -> Self {
+        DemoStream { decoder: Decoder::new(), waiting: Vec::new(), offset: 0, done: false }
+    }
+}
+
+impl DemoStream {
+    pub fn state(&self) -> &DemoState {
+        &self.decoder.state
+    }
+
+    /// Takes the next bytes of the file and parses every frame that is complete.
+    pub fn push(&mut self, bytes: &[u8], visitor: &mut impl Visitor) -> Result<()> {
+        if self.done {
+            return Ok(());
+        }
+        self.waiting.extend_from_slice(bytes);
+        let mut used = 0;
+        if self.offset == 0 {
+            if self.waiting.len() < HEADER_SIZE {
+                return Ok(());
+            }
+            parse_header(&self.waiting).inspect_err(|_| self.done = true)?;
+            used = HEADER_SIZE;
+        }
+        let result = self.frames(&mut used, visitor);
+        self.done |= result.is_err();
+        self.waiting.drain(..used);
+        self.offset += used;
+        result
+    }
+
+    fn frames(&mut self, used: &mut usize, visitor: &mut impl Visitor) -> Result<()> {
+        while !self.done {
+            let parsed = parse_frame(&self.waiting[*used..], self.offset + *used)
+                .map_err(|e| e.at_tick(self.decoder.state.tick))?;
+            let Parsed::Frame(frame, size) = parsed else { break };
+            self.done = frame.is_stop();
+            self.decoder.step(&frame, visitor)?;
+            *used += size;
+        }
+        Ok(())
+    }
+
+    /// Call this after the last piece. If the file ends in the middle of something,
+    /// that is an error, but everything before it was parsed.
+    pub fn finish(&mut self) -> Result<()> {
+        if std::mem::replace(&mut self.done, true) {
+            return Ok(());
+        }
+        if self.offset == 0 {
+            return parse_header(&self.waiting).map(|_| ());
+        }
+        match parse_frame(&self.waiting, self.offset)? {
+            Parsed::Incomplete(what) if !self.waiting.is_empty() => {
+                Err(ParseError::UnexpectedEof(what).at_tick(self.decoder.state.tick))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Decoder {
+    fn new() -> Self {
+        Decoder {
+            state: DemoState { tick: -1, tick_interval: 1.0 / 64.0, ..Default::default() },
+            class_id_bits: 0,
+            baselines: Baselines::default(),
+            event_types: EventTypes::default(),
+            changes: Vec::new(),
+            held_back: Vec::new(),
+        }
+    }
+
+    fn step(&mut self, frame: &Frame, visitor: &mut impl Visitor) -> Result<()> {
+        self.state.tick = frame.tick;
+        self.frame(frame, visitor).map_err(|e| e.at_tick(frame.tick))
+    }
+
+    fn frame(&mut self, frame: &Frame, visitor: &mut impl Visitor) -> Result<()> {
         let Ok(command) = EDemoCommands::try_from(frame.command) else {
             // A command from a newer build. The size is known, so skip it.
             return Ok(());

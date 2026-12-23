@@ -5,7 +5,8 @@ use crate::weapon::{Grenade, Weapon};
 use demo_parser::entity::Entity;
 use demo_parser::proto::{CMsgTeFireBullets, ECsgoGameEvents};
 use demo_parser::{
-    DemoParser, DemoState, EntityChange, FieldPath, GameEvent, ParseError, Value, Visitor,
+    DemoParser, DemoState, DemoStream, EntityChange, FieldPath, GameEvent, ParseError, Value,
+    Visitor,
 };
 use prost::Message;
 use std::collections::HashMap;
@@ -30,15 +31,49 @@ pub fn load(data: &[u8]) -> demo_parser::Result<(Match, Option<ParseError>)> {
     let mut collector = Collector::default();
     let error = loop {
         match parser.step(&mut collector) {
-            Ok(true) if collector.rows > MAX_ROWS => {
-                break Some(ParseError::TooLarge("number of tick records", MAX_ROWS as u64));
-            }
+            Ok(true) if collector.rows > MAX_ROWS => break Some(too_many_rows()),
             Ok(true) => {}
             Ok(false) => break None,
             Err(e) => break Some(e),
         }
     };
     Ok((collector.finish(parser.state()), error))
+}
+
+fn too_many_rows() -> ParseError {
+    ParseError::TooLarge("number of tick records", MAX_ROWS as u64)
+}
+
+/// Does the same as `load` for a file that comes in pieces, so that it never has to
+/// be in memory as a whole. The browser version uses this.
+#[derive(Default)]
+pub struct Loader {
+    stream: DemoStream,
+    collector: Collector,
+    error: Option<ParseError>,
+}
+
+impl Loader {
+    /// Takes the next bytes of the file. Returns false if there is no point in
+    /// sending more.
+    pub fn push(&mut self, bytes: &[u8]) -> bool {
+        if self.error.is_none() {
+            self.error = self.stream.push(bytes, &mut self.collector).err();
+        }
+        if self.error.is_none() && self.collector.rows > MAX_ROWS {
+            self.error = Some(too_many_rows());
+        }
+        self.error.is_none()
+    }
+
+    pub fn finish(mut self) -> demo_parser::Result<(Match, Option<ParseError>)> {
+        let error = self.error.take().or_else(|| self.stream.finish().err());
+        match error {
+            Some(e @ ParseError::BadMagic) => Err(e),
+            Some(e @ ParseError::UnexpectedEof("the file header")) => Err(e),
+            error => Ok((self.collector.finish(self.stream.state()), error)),
+        }
+    }
 }
 
 /// Looks up field paths by name, once per class.
@@ -468,6 +503,11 @@ impl Collector {
     }
 
     fn push_row(&mut self, player: PlayerId, mut row: PlayerTick, tick_interval: f32) {
+        self.rows += 1;
+        // The caller stops with an error, but maybe not in this very tick.
+        if self.rows > MAX_ROWS {
+            return;
+        }
         let rows = &mut self.out.ticks[player];
         // The same tick twice, or a jump back in time after a backup.
         while rows.last().is_some_and(|r| r.tick >= row.tick) {
@@ -484,7 +524,6 @@ impl Collector {
             }
         }
         rows.push(row);
-        self.rows += 1;
     }
 
     /// `player_hurt` names some weapons after the one they are a variant of, for

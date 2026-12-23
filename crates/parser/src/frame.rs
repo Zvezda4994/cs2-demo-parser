@@ -5,7 +5,7 @@ use crate::proto::EDemoCommands;
 use std::borrow::Cow;
 
 const MAGIC: &[u8; 8] = b"PBDEMS2\0";
-const HEADER_SIZE: usize = 16;
+pub(crate) const HEADER_SIZE: usize = 16;
 const COMPRESSED: u32 = EDemoCommands::DemIsCompressed as u32;
 
 /// Limit for one decompressed frame. The biggest one in my demos has 165 KB.
@@ -32,6 +32,11 @@ pub struct Frame<'a> {
 }
 
 impl<'a> Frame<'a> {
+    /// `DEM_Stop` is the last frame. What comes after it is only an index.
+    pub(crate) fn is_stop(&self) -> bool {
+        self.command == EDemoCommands::DemStop as i32
+    }
+
     pub fn raw_len(&self) -> usize {
         self.raw.len()
     }
@@ -57,6 +62,72 @@ pub fn decompress(data: &[u8], what: &'static str) -> Result<Vec<u8>> {
     snap::raw::Decoder::new().decompress_vec(data).map_err(|e| ParseError::Snappy(what, e))
 }
 
+/// Limit for a frame as it is in the file. The biggest one in my demos is far under
+/// 1 MB. `DemoStream` keeps a frame in memory until all of it is there, so without a
+/// limit a broken size would make it collect the rest of the file.
+pub const MAX_FRAME: usize = 16 << 20;
+
+/// What is at the start of some bytes of a demo.
+pub(crate) enum Parsed<'a> {
+    /// A frame and how many bytes it takes up.
+    Frame(Frame<'a>, usize),
+    /// The bytes end in the middle of this.
+    Incomplete(&'static str),
+}
+
+fn varint32(data: &[u8], pos: &mut usize) -> Result<Option<u32>> {
+    let mut value = 0u32;
+    for shift in (0..35).step_by(7) {
+        let Some(&byte) = data.get(*pos) else { return Ok(None) };
+        *pos += 1;
+        value |= u32::from(byte & 0x7F) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(Some(value));
+        }
+    }
+    Err(ParseError::malformed("frame header", "varint longer than 5 bytes"))
+}
+
+/// Reads the frame that starts at the first byte. `offset` is only passed on.
+pub(crate) fn parse_frame(data: &[u8], offset: usize) -> Result<Parsed<'_>> {
+    let mut pos = 0;
+    let mut numbers = [0u32; 3];
+    for number in &mut numbers {
+        match varint32(data, &mut pos)? {
+            Some(value) => *number = value,
+            None => return Ok(Parsed::Incomplete("a frame header")),
+        }
+    }
+    let [command, tick, size] = numbers;
+    let size = size as usize;
+    if size > MAX_FRAME {
+        return Err(ParseError::TooLarge("a frame", size as u64));
+    }
+    let Some(raw) = data.get(pos..pos + size) else {
+        return Ok(Parsed::Incomplete("a frame"));
+    };
+    let frame = Frame {
+        offset,
+        command: (command & !COMPRESSED) as i32,
+        tick: tick as i32,
+        compressed: command & COMPRESSED != 0,
+        raw,
+    };
+    Ok(Parsed::Frame(frame, pos + size))
+}
+
+/// Reads the header. The frames start after `HEADER_SIZE` bytes.
+pub(crate) fn parse_header(data: &[u8]) -> Result<FileHeader> {
+    if !data.starts_with(MAGIC) {
+        return Err(ParseError::BadMagic);
+    }
+    if data.len() < HEADER_SIZE {
+        return Err(ParseError::UnexpectedEof("the file header"));
+    }
+    let int = |at: usize| i32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
+    Ok(FileHeader { file_info_offset: int(8), spawn_groups_offset: int(12) })
+}
+
 /// Walks over the frames of a demo without decoding them.
 pub struct FrameReader<'a> {
     data: &'a [u8],
@@ -67,53 +138,11 @@ pub struct FrameReader<'a> {
 
 impl<'a> FrameReader<'a> {
     pub fn new(data: &'a [u8]) -> Result<Self> {
-        if data.len() < MAGIC.len() || &data[..MAGIC.len()] != MAGIC {
-            return Err(ParseError::BadMagic);
-        }
-        if data.len() < HEADER_SIZE {
-            return Err(ParseError::UnexpectedEof("the file header"));
-        }
-        let int =
-            |at: usize| i32::from_le_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]]);
-        let header = FileHeader { file_info_offset: int(8), spawn_groups_offset: int(12) };
-        Ok(FrameReader { data, pos: HEADER_SIZE, header, done: false })
+        Ok(FrameReader { data, pos: HEADER_SIZE, header: parse_header(data)?, done: false })
     }
 
     pub fn header(&self) -> FileHeader {
         self.header
-    }
-
-    fn varint32(&mut self) -> Result<u32> {
-        let mut value = 0u32;
-        for shift in (0..35).step_by(7) {
-            let byte =
-                *self.data.get(self.pos).ok_or(ParseError::UnexpectedEof("a frame header"))?;
-            self.pos += 1;
-            value |= u32::from(byte & 0x7F) << shift;
-            if byte & 0x80 == 0 {
-                return Ok(value);
-            }
-        }
-        Err(ParseError::malformed("frame header", "varint longer than 5 bytes"))
-    }
-
-    fn read_frame(&mut self) -> Result<Frame<'a>> {
-        let offset = self.pos;
-        let command = self.varint32()?;
-        let tick = self.varint32()? as i32;
-        let size = self.varint32()? as usize;
-        let raw = self
-            .data
-            .get(self.pos..self.pos.saturating_add(size))
-            .ok_or(ParseError::UnexpectedEof("a frame"))?;
-        self.pos += size;
-        Ok(Frame {
-            offset,
-            command: (command & !COMPRESSED) as i32,
-            tick,
-            compressed: command & COMPRESSED != 0,
-            raw,
-        })
     }
 }
 
@@ -122,14 +151,17 @@ impl<'a> Iterator for FrameReader<'a> {
 
     /// Stops at `DEM_Stop`, at the end of the file, or after the first error.
     fn next(&mut self) -> Option<Self::Item> {
-        if self.done || self.pos >= self.data.len() {
-            return None;
-        }
-        let frame = self.read_frame();
-        self.done = match &frame {
-            Ok(f) => f.command == EDemoCommands::DemStop as i32,
-            Err(_) => true,
+        let data = self.data.get(self.pos..).filter(|d| !self.done && !d.is_empty())?;
+        let frame = match parse_frame(data, self.pos) {
+            Ok(Parsed::Frame(frame, used)) => {
+                self.pos += used;
+                self.done = frame.is_stop();
+                return Some(Ok(frame));
+            }
+            Ok(Parsed::Incomplete(what)) => Err(ParseError::UnexpectedEof(what)),
+            Err(e) => Err(e),
         };
+        self.done = true;
         Some(frame)
     }
 }

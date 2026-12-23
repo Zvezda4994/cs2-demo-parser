@@ -12,5 +12,5 @@ pub mod usage;
 pub mod weapon;
 pub mod winprob;
 
-pub use collect::load;
+pub use collect::{load, Loader};
 pub use model::Match;

@@ -29,7 +29,7 @@ pub mod schema;
 pub mod string_table;
 pub mod value;
 
-pub use demo::{DemoParser, DemoState, Visitor};
+pub use demo::{DemoParser, DemoState, DemoStream, Visitor};
 pub use entity::{Entity, EntityChange};
 pub use error::{ParseError, Result};
 pub use event::{EventValue, GameEvent};

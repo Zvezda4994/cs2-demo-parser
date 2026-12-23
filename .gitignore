@@ -14,3 +14,8 @@ CLAUDE.md
 __pycache__/
 .venv/
 /.cargo/
+
+# My open questions while working.
+/NOTES.md
+# Built from crates/web, see README.
+/web/cs2demo.wasm
