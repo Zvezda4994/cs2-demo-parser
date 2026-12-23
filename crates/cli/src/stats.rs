@@ -5,32 +5,17 @@ use crate::AnyResult;
 use demo_analysis::model::Side;
 use demo_analysis::stats::{self, Stats};
 use demo_analysis::Match;
-use serde::Serialize;
-use serde_json::{json, Value as Json};
+use demo_output::data;
+use serde_json::Value as Json;
 use std::path::PathBuf;
-
-#[derive(Serialize)]
-struct Row<'a> {
-    steam_id: String,
-    name: &'a str,
-    adr: f32,
-    kast: f32,
-    headshot_rate: f32,
-    #[serde(flatten)]
-    stats: &'a Stats,
-}
 
 pub fn run(demos: &[PathBuf], player: Option<&str>, side: Option<Side>, json: bool) -> AnyResult {
     let computed = for_each_match(demos, player, |path, m, only| {
         let all = stats::compute(m, |_, s| side.is_none_or(|wanted| wanted == s));
-        let mut order: Vec<usize> =
-            (0..all.len()).filter(|&p| only.map_or(all[p].rounds > 0, |o| o == p)).collect();
-        order.sort_by(|&a, &b| all[b].adr().total_cmp(&all[a].adr()));
+        let order = data::by_adr(&all, only);
         if json {
-            let rows: Vec<Row> = order.iter().map(|&p| row(m, p, &all[p])).collect();
-            let rounds = m.rounds.len();
-            let file = file_name(path);
-            let out = json!({ "file": file, "map": m.map, "rounds": rounds, "players": rows });
+            let mut out = data::stats(m, &all, &order);
+            out["file"] = file_name(path).into();
             (out, String::new())
         } else {
             (Json::Null, table(m, &order, &all))
@@ -45,17 +30,6 @@ pub fn run(demos: &[PathBuf], player: Option<&str>, side: Option<Side>, json: bo
         }
     }
     Ok(())
-}
-
-fn row<'a>(m: &'a Match, player: usize, stats: &'a Stats) -> Row<'a> {
-    Row {
-        steam_id: m.players[player].steam_id.to_string(),
-        name: &m.players[player].name,
-        adr: stats.adr(),
-        kast: stats.kast(),
-        headshot_rate: stats.headshot_rate(),
-        stats,
-    }
 }
 
 fn table(m: &Match, order: &[usize], all: &[Stats]) -> String {

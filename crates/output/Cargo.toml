@@ -1,0 +1,18 @@
+[package]
+name = "demo-output"
+description = "Turns a match into HTML, JSON and CSV, for the command line tool and the web page"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+demo-analysis = { path = "../analysis" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+test-demo = { path = "../testdemo" }
+
+[lints]
+workspace = true

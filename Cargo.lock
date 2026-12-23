@@ -149,6 +149,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "demo-analysis",
+ "demo-output",
  "demo-parser",
  "serde",
  "serde_json",
@@ -167,6 +168,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "demo-output"
+version = "0.1.0"
+dependencies = [
+ "demo-analysis",
+ "serde",
+ "serde_json",
+ "test-demo",
+]
+
+[[package]]
 name = "demo-parser"
 version = "0.1.0"
 dependencies = [
@@ -176,6 +187,16 @@ dependencies = [
  "snap",
  "test-demo",
  "thiserror",
+]
+
+[[package]]
+name = "demo-web"
+version = "0.1.0"
+dependencies = [
+ "demo-analysis",
+ "demo-output",
+ "serde_json",
+ "test-demo",
 ]
 
 [[package]]

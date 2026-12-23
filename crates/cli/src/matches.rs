@@ -1,15 +1,31 @@
 //! Commands that print the match model.
 
 use crate::AnyResult;
-use demo_analysis::model::{Flags, PlayerId};
-use demo_analysis::Match;
-use std::io::{BufWriter, Write};
+use demo_analysis::model::PlayerId;
+use demo_analysis::{Loader, Match};
+use demo_output::data;
+use std::io::{BufWriter, ErrorKind, Read, Write};
 use std::path::Path;
+
+/// How much of the file is read at a time. A whole demo has 300 MB.
+const PIECE: usize = 1 << 20;
 
 /// Loads a demo. A damaged file gives a warning and what could be read.
 pub fn load(demo: &Path) -> AnyResult<Match> {
-    let data = std::fs::read(demo).map_err(|e| format!("can't read {}: {e}", demo.display()))?;
-    let (m, error) = demo_analysis::load(&data)?;
+    let cant_read = |e| format!("can't read {}: {e}", demo.display());
+    let mut file = std::fs::File::open(demo).map_err(cant_read)?;
+    let mut loader = Loader::default();
+    let mut piece = vec![0; PIECE];
+    loop {
+        match file.read(&mut piece) {
+            Ok(0) => break,
+            Ok(n) if !loader.push(&piece[..n]) => break,
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(cant_read(e).into()),
+        }
+    }
+    let (m, error) = loader.finish()?;
     if let Some(e) = error {
         eprintln!("warning: stopped early: {e}");
         eprintln!("warning: the output only covers the part before that");
@@ -52,51 +68,8 @@ pub fn print_match(demo: &Path, player: Option<&str>) -> AnyResult {
 pub fn print_ticks(demo: &Path, player: Option<&str>, every: i32) -> AnyResult {
     let m = load(demo)?;
     let only = player.map(|who| find_player(&m, who)).transpose()?;
-    let every = every.max(1);
     let mut out = BufWriter::new(std::io::stdout().lock());
-    writeln!(
-        out,
-        "tick,steam_id,x,y,z,vel_x,vel_y,vel_z,pitch,yaw,health,armor,helmet,defuser,weapon,weapon_id,ammo,\
-         flash,smoke,he,fire,decoy,money,equipment_value,blind_left,scoped,walking,ducking,\
-         on_ground,has_bomb,spotted_by,place"
-    )?;
-    for (id, rows) in m.ticks.iter().enumerate() {
-        if only.is_some_and(|o| o != id) {
-            continue;
-        }
-        let steam_id = m.players[id].steam_id;
-        for t in rows.iter().filter(|t| t.tick % every == 0) {
-            let [x, y, z] = t.pos;
-            let [vx, vy, vz] = t.vel;
-            let f = |bit| u8::from(t.flags.has(bit));
-            let [flash, smoke, he, fire, decoy] = t.utility;
-            writeln!(
-                out,
-                "{},{steam_id},{x:.3},{y:.3},{z:.3},{vx:.2},{vy:.2},{vz:.2},{:.3},{:.3},{},{},{},{},\
-                 {},{},{},{flash},{smoke},{he},{fire},{decoy},{},{},{:.2},{},{},{},{},{},{},{}",
-                t.tick,
-                t.pitch,
-                t.yaw,
-                t.health,
-                t.armor,
-                f(Flags::HELMET),
-                f(Flags::DEFUSER),
-                t.weapon.name(),
-                t.weapon.0,
-                t.ammo,
-                t.money,
-                t.equipment_value,
-                t.blind_left,
-                f(Flags::SCOPED),
-                f(Flags::WALKING),
-                f(Flags::DUCKING),
-                f(Flags::ON_GROUND),
-                f(Flags::HAS_BOMB),
-                t.spotted_by,
-                m.place(t),
-            )?;
-        }
-    }
+    data::ticks(&m, only, every, &mut out)?;
     out.flush()?;
     Ok(())
 }

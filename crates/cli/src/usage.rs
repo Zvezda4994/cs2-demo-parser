@@ -5,19 +5,13 @@ use crate::AnyResult;
 use demo_analysis::heatmap::{Heatmap, What};
 use demo_analysis::model::Side;
 use demo_analysis::usage::{self, Usage};
+use demo_output::data;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub fn run(demos: &[PathBuf], who: &str, side: Option<Side>, as_json: bool) -> AnyResult {
-    let all = for_each_match(demos, Some(who), |_, m, me| {
-        let one = |p| usage::compute(m, p, |_, s| side.is_none_or(|wanted| wanted == s));
-        let mut others = Usage::default();
-        for p in (0..m.players.len()).filter(|&p| Some(p) != me) {
-            others.add(&one(p));
-        }
-        (me.map(one).unwrap_or_default(), others)
-    })?;
+    let all = for_each_match(demos, Some(who), |_, m, me| data::usage(m, me.unwrap_or(0), side))?;
     let (mut mine, mut others) = (Usage::default(), Usage::default());
     for (a, b) in &all {
         mine.add(a);
@@ -82,10 +76,7 @@ pub fn heatmaps(
         let file = format!("{safe}_{what_name}{}.{extension}", side_name.replace(' ', "_"));
         let path = folder.join(file);
         let content = if as_json {
-            serde_json::to_string(&json!({
-                "map": name, "matches": matches, "what": what, "total": map.total(), "cell_size": demo_analysis::heatmap::CELL,
-                "cells": map.cells.iter().map(|(c, v)| json!([c.0, c.1, v])).collect::<Vec<_>>(),
-            }))?
+            data::heatmap(&map, &name, matches, what).to_string()
         } else {
             let total = match what {
                 What::Time => format!("{:.0} seconds alive", map.total()),

@@ -3,7 +3,7 @@
 use crate::files::{file_name, for_each_match};
 use crate::AnyResult;
 use demo_analysis::review::{rank, review, Death, Mistake, Review};
-use serde::Serialize;
+use demo_output::data;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -48,29 +48,9 @@ pub fn run(demos: &[PathBuf], who: &str, json: bool, all_deaths: bool) -> AnyRes
     Ok(())
 }
 
-/// A review with the player's ranking in that match alone.
-#[derive(Serialize)]
-struct Ranked {
-    #[serde(flatten)]
-    review: Review,
-    ranking: Vec<Mistake>,
-}
-
 pub fn run_everyone(demos: &[PathBuf]) -> AnyResult {
-    let reviews: Vec<Ranked> = for_each_match(demos, None, |_, m, _| {
-        let all: Vec<Review> = (0..m.players.len()).map(|p| review(m, p)).collect();
-        all.iter()
-            .map(|mine| {
-                let others: Vec<Review> =
-                    all.iter().filter(|r| r.player != mine.player).cloned().collect();
-                let ranking = rank(std::slice::from_ref(mine), &others);
-                Ranked { review: mine.clone(), ranking }
-            })
-            .collect::<Vec<_>>()
-    })?
-    .into_iter()
-    .flatten()
-    .collect();
+    let reviews: Vec<_> =
+        for_each_match(demos, None, |_, m, _| data::reviews(m))?.into_iter().flatten().collect();
     println!("{}", serde_json::to_string_pretty(&reviews)?);
     Ok(())
 }
