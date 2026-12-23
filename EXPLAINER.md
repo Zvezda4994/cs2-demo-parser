@@ -198,6 +198,30 @@ Each rate is a share of the deaths that its rule can judge. Nobody can trade the
 alive, so those deaths are not in the base of "untraded". At first they were, and since I
 am the last one alive more often than the others, it made me look better than them.
 
+## The web page
+
+```
+page (app.js) --File--> worker (worker.js, parser.js) --4 MB pieces--> WebAssembly (crates/web)
+     ^                                                                        |
+     +------------------------- HTML of the report ---------------------------+
+```
+
+**Worker.** Parsing takes seconds. On the page itself nothing would react meanwhile, so it
+runs in a worker. The page sends the `File`, which is only a handle, and the worker reads it
+in pieces of 4 MB.
+
+**Memory.** `DemoStream` keeps at most one unfinished frame, so the file is never in memory
+as a whole. What stays are the tick records. WebAssembly memory can grow but not shrink, so
+its size at the end is also its peak, and each demo gets a new worker.
+
+**The border between JavaScript and Rust.** Functions can only pass numbers. Rust makes a
+buffer and returns its address, JavaScript writes the piece there and calls `push`. Text goes
+the other way in the same manner. When the memory grows, all JavaScript views of it become
+invalid, so a new one is made each time.
+
+**Output.** Rust builds the HTML of the report, the same as for the command line tool, and
+the page inserts it. Names are escaped in Rust.
+
 ## Testing
 
 1. Unit tests for the small parts: bit reader, quantized floats, type names, every rule.
@@ -285,6 +309,19 @@ The review said "64 deaths" next to rates out of 63. Both numbers were right for
 things, but following it up showed that two rules had the wrong base and that players who
 disconnect before a round were counted as dead in it. My oracle script compared which deaths
 were flagged and never the rates, so it could not see it. Now it does.
+
+**Why WebAssembly and not a server?**
+A server would have to receive 300 MB per match and cost money. This way it is only static
+files, and nobody has to trust me with their demo.
+
+**How do you know that the browser gives the same result?**
+A script drives a real Chrome, uses the page like a person would and compares the downloads
+with the command line tool, including every tick record of one player. It found that `powf` and
+`atan2` are rounded differently on the two platforms.
+
+**Why is it slower than the native program?**
+About 3 seconds instead of 1.7. I did not look into the reasons. Memory checks and the
+missing CPU specific instructions are my guess, but I have not measured it.
 
 **What are you least happy with?**
 The repeek rule. The demo only updates who has spotted whom about twice a second, so the rule

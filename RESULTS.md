@@ -103,6 +103,35 @@ they are not. The next real step would be to start at each full packet with its 
 thread. I left that out: it needs a second way to build up the state, and two seconds
 are fine for my use.
 
+## In the browser
+
+`node scripts/check_web.mjs` opens the page in Chrome, gives it the demo, picks me and uses
+the download buttons. All four demos, two of them on a screen of 375x812:
+
+| compared with the command line tool | values | different |
+| --- | ---: | ---: |
+| match, stats, reviews of everyone, my usage and heatmaps | 261,535 | 0 |
+| my tick records, every tick (rows) | 572,834 | 0 |
+| the review on the page (HTML) | 4 pages | 0 |
+
+Before I changed how some floats are calculated, 164 of the review values were different
+in the last digit (DECISIONS, 25).
+
+| | dev1 | dev2 | dev3 | holdout |
+| --- | ---: | ---: | ---: | ---: |
+| file | 304 MB | 285 MB | 298 MB | 264 MB |
+| memory of the module, peak | 160 MB | 172 MB | 186 MB | 120 MB |
+| whole tab, peak | 232 MB | 263 MB | 266 MB | 213 MB |
+| time to parse | 2.9 s | 2.7 s | 2.8 s | 2.5 s |
+
+MB here are 1024 * 1024 bytes. The times vary by about half a second between runs. The
+native program needs 1.7 s for dev1 on the same computer, so WebAssembly takes about
+twice as long. The module is 584 KB, 212 KB compressed. The tab is measured from outside
+and is the highest value of any tab up to then, so it can include the demos before.
+
+I tested the phone layout in Chrome with a small screen, not on a real phone. I
+also did not test Safari or Firefox.
+
 ## What is not checked
 
 - Repeeking, peeking while flashed, shooting while moving and poor buys have unit

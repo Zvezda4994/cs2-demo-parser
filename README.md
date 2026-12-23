@@ -9,7 +9,9 @@ rules it breaks.
   field paths, entities, game events.
 - `crates/analysis`: knows Counter-Strike. Rounds, kills, economy, a record for every
   player and tick, stats, the review rules.
-- `crates/cli`: the program.
+- `crates/output`: turns a match into HTML, JSON and CSV.
+- `crates/cli`: the program. Only this one touches files and starts threads.
+- `crates/web` and `web/`: the same thing as a web page, see below.
 - `crates/testdemo`: writes small made-up demos for the tests.
 
 How the format works is in [SPEC.md](SPEC.md), what I decided and why in
@@ -59,6 +61,33 @@ looking at upper and lower case, and a Steam ID works too.
 Each flag in the review has the values it is based on and a `demo_gototick` command
 to paste into the console while the demo is playing.
 
+## The web page
+
+`web/` is a page that does the same in the browser. Drop a demo on it, pick a player,
+and it shows the death review, utility, heatmaps and a timeline of every round. The
+parser and the analysis are compiled to WebAssembly and run in a Web Worker. The demo
+is read on the device and is not uploaded. There is a sample match without names to
+look at first; `#sample` at the end of the address opens it directly.
+
+To try it on your own computer:
+
+```
+rustup target add wasm32-unknown-unknown
+python scripts/build_web.py
+python -m http.server --bind 127.0.0.1 --directory web 8000
+```
+
+and open http://127.0.0.1:8000. Opening `index.html` from the disk does not work,
+because browsers don't start workers from there. On Windows with the GNU toolchain the
+build looks for the `dlltool` from above under the name `.cargo/dlltool.exe`.
+
+It is only static files, so GitHub Pages can host it for free (for a public
+repository). In the settings of the repository, set Pages to "GitHub Actions" once.
+Then every push to main builds and publishes it (`.github/workflows/pages.yml`).
+
+The sample comes from `cs2demo sample match.dem`. It has to be written again when the
+report changes.
+
 ## What the review is not
 
 The rules are simple and only see what is in the demo. A flag means "look at this
@@ -77,6 +106,13 @@ which I only use to check my output, needs real demos:
 ```
 pip install -r scripts/requirements.txt
 python scripts/compare_oracle.py match.dem
+```
+
+The web page is checked in a real Chrome against the command line tool, down to every
+tick record (needs Node 22, `cargo build --release` and the web build):
+
+```
+node scripts/check_web.mjs match.dem
 ```
 
 Demos are not in this repository, because they contain the names and Steam IDs of

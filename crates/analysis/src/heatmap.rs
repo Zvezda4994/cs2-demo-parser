@@ -113,6 +113,11 @@ impl Heatmap {
         self.cells.values().sum()
     }
 
+    /// The amount in the darkest square.
+    pub fn most(&self) -> f32 {
+        self.cells.values().copied().fold(0.0, f32::max)
+    }
+
     /// Smallest and largest column and row, or None if there is nothing.
     pub fn bounds(&self) -> Option<(Cell, Cell)> {
         let all = || self.floor.keys().chain(self.cells.keys());
@@ -155,7 +160,7 @@ impl Heatmap {
             out += &format!("M{x} {y}h{SIZE}v{SIZE}h-{SIZE}z");
         }
         out += "\"/>\n";
-        let most = self.cells.values().copied().fold(0.0, f32::max);
+        let most = self.most();
         for (c, &amount) in &self.cells {
             let (x, y) = at(c);
             // The root, or else one camping spot makes everything else invisible.

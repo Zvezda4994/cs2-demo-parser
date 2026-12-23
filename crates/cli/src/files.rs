@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-/// A demo with its match needs about half a GB, so not one thread per core.
+/// A match with all its tick records can need 200 MB, so not one thread per core.
 const MAX_THREADS: usize = 4;
 
 /// Replaces folders and patterns like `*.dem` by the demos they mean. PowerShell

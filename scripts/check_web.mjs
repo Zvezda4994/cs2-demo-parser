@@ -1,8 +1,8 @@
 // Checks the web page in a real Chrome against the command line tool.
 //
-//   node scripts/check_web.mjs [dev1 dev2 ...]
+//   node scripts/check_web.mjs [dev1 dev2 ... or file.dem ...]
 //
-// For every demo in demos.local.json it opens the page, gives it the file the way a
+// For every demo in demos.local.json, or only those that are named, it opens the page, gives it the file the way a
 // person would, picks a player and uses the download buttons. Then it compares:
 //   - the review on the page with `cs2demo report`
 //   - the JSON download with match, stats, review, usage and heatmap
@@ -10,7 +10,7 @@
 // It also looks at every network request, because the demo must not leave the browser.
 //
 // Needs Node 22 or newer, Chrome, `cargo build --release` and scripts/build_web.py.
-// It talks to Chrome with the DevTools protocol directly, so there is nothing to install.
+// PLAYER and CHROME can be set as environment variables. It talks to Chrome with the DevTools protocol directly, so there is nothing to install.
 
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -310,15 +310,17 @@ async function checkBadFiles() {
 }
 
 try {
-  const demos = JSON.parse(fs.readFileSync(path.join(ROOT, 'demos.local.json'), 'utf8'));
   const wanted = process.argv.slice(2);
+  let demos = wanted.map((name) => [path.basename(name), name]);
+  if (!wanted.length || !wanted.every((name) => name.endsWith('.dem'))) {
+    demos = Object.entries(JSON.parse(fs.readFileSync(path.join(ROOT, 'demos.local.json'), 'utf8')))
+      .filter(([key]) => !wanted.length || wanted.includes(key));
+  }
+  if (!demos.length) throw new Error('no such demo');
   await checkSample(DESKTOP);
   await checkSample(PHONE);
   await checkBadFiles();
-  let index = 0;
-  for (const [key, demo] of Object.entries(demos)) {
-    if (!wanted.length || wanted.includes(key)) await checkDemo(key, path.resolve(ROOT, demo), index++);
-  }
+  for (const [index, [name, demo]] of demos.entries()) await checkDemo(name, path.resolve(ROOT, demo), index);
 } catch (error) {
   failed++;
   console.log(`  FAIL ${error.message}`);

@@ -249,7 +249,15 @@ fn heatmaps(m: &Match, me: PlayerId) -> String {
         let mut map = Heatmap::default();
         map.add(m, me, what, None);
         let (total, picture) = (map.total(), map.svg(""));
-        h += &format!("<figure class=\"card\"><h3>{total:.0} {title}</h3>\n{picture}</figure>\n");
+        let most = if total > 0.0 {
+            let most = map.most();
+            format!("<figcaption class=\"muted small\">darkest square: {most:.0}</figcaption>")
+        } else {
+            String::new()
+        };
+        h += &format!(
+            "<figure class=\"card\"><h3>{total:.0} {title}</h3>\n{picture}{most}</figure>\n"
+        );
     }
     h + "</div>\n"
 }

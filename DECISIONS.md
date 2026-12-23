@@ -212,3 +212,61 @@ those are judged. Each rule has its own base: for untraded and too far, deaths i
 an enemy with a teammate alive; for a poor buy, rounds played; for the rest, all deaths in
 play. Every rate is stored and printed with its count and base, and the oracle script
 works both out again.
+
+## 22. The demo goes into the parser in pieces
+
+A browser tab should not need 300 MB for the file and as much again for the match. So
+there is a second way in: `DemoStream` takes the file in pieces and only keeps the bytes
+of a frame that is not complete yet. It shares the code that reads a frame and the code
+that decodes it with `DemoParser`, so there is no second parser. The fuzz test runs each
+damaged file both ways and wants the same match and the same error message. The command
+line tool uses it for matches too.
+
+A frame can now have at most 16 MB in the file. Before, the size of the file was the
+limit, but someone who gets pieces does not know that size.
+
+I did not make the tick records smaller. With the file gone, they are 66 to 82 MB per
+demo and the module needs 120 to 186 MB in total. If that is ever too much, the
+velocity could go (12 of 60 bytes), because it can be worked out from the positions.
+
+## 23. No wasm-bindgen
+
+wasm-bindgen writes the code between JavaScript and Rust, but it needs its own program for
+the build and I would not be able to explain what it writes. I only have eight functions
+that take and return numbers, and two buffers for bytes, so I wrote that by hand.
+
+This is the only place with the word unsafe: `#[no_mangle]` on the exported functions.
+The compiler counts it as unsafe because two functions with one name would be undefined
+behavior. There is no unsafe block. All other crates still forbid it.
+
+## 24. One crate for all output
+
+The HTML report, the JSON and the CSV moved from the command line tool to `crates/output`.
+The page shows the HTML that comes out of it. So there is one report and not two that
+drift apart, and the escaping of names is in one place.
+
+## 25. The same floats everywhere
+
+The first comparison between browser and command line tool had 34 to 50 values per demo
+that differed in the last digit. `powf`, `atan2` and `hypot` are not rounded the same way
+on every system. I calculate them in 64 bits now and round to 32 at the end. That is
+not a proof that they can never differ, but the comparison has no differences left.
+
+## 26. What the page may load
+
+The page has a content security policy: scripts, styles and requests only from its own
+folder. So even a mistake of mine could not send a demo to another site. The policy is in
+a meta tag, because GitHub Pages can't set headers, and that does not cover the worker.
+For the worker there is only the check, which records every request of both: all of them
+are GET requests for files of the page.
+
+No threads in the browser: they need two headers that GitHub Pages can't send. A new
+worker is started for every demo, because WebAssembly memory can grow but not shrink.
+
+## 27. The sample match
+
+It is one of my own matches. Names became "Player 1" to "Player 10", and Steam IDs and
+the build number are gone. The HTML for each player is written in advance, so the page
+does not even load the parser for it. Positions, ticks and the score are real, so someone
+who has the same demo could recognize it. I think that is fine: they already know who
+played.

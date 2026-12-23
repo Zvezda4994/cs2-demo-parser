@@ -27,7 +27,10 @@ crates/parser      frames, bits, protobuf, string tables, send tables, entities
 crates/analysis    match model, stats, review rules
    |               knows Counter-Strike, never touches bytes
    v
-crates/cli         arguments, JSON, text output, HTML report
+crates/output      HTML report, JSON, CSV. No files, no threads
+   |
+   +--> crates/cli   arguments, files, threads, text output
+   +--> crates/web   the same for the browser, as WebAssembly, used by web/
 ```
 
 The parser calls a `Visitor` as it goes. The analysis crate implements the

@@ -62,6 +62,6 @@ figure svg { display: block; width: 100%; height: auto; max-height: 460px; }
 .lanes { display: grid; grid-template-columns: 104px 1fr; gap: 2px 10px; margin-top: 8px; font-size: 12px; color: var(--muted); }
 .lane > div { position: relative; width: var(--share); height: 14px; margin: 2px 0; background: var(--loss); border-radius: 3px; }
 .lane i { position: absolute; top: 1px; width: 8px; height: 12px; margin-left: -4px; border: 2px solid var(--muted); border-radius: 3px; background: var(--card); }
-.lane i.me { border-color: var(--accent); background: var(--accent); }
+.lane i.me { z-index: 1; border-color: var(--accent); background: var(--accent); }
 .inside.one { grid-template-columns: 1fr; gap: 10px; }
 .time .mine { font-weight: 600; }

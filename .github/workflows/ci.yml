@@ -32,6 +32,22 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: cargo test --workspace --locked
 
+  # The web page in a real Chrome, with a made-up demo.
+  web:
+    runs-on: ubuntu-latest
+    env:
+      PLAYER: bravo
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown && rustup default stable
+      - run: python3 scripts/build_web.py
+      - run: cargo build --release --locked -p cs2demo
+      - run: cargo run --locked -p test-demo --example write -- made_up.dem
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/check_web.mjs made_up.dem
+
   # The oldest Rust version that Cargo.toml promises.
   oldest-rust:
     runs-on: ubuntu-latest
