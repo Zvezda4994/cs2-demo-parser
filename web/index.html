@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The page may only load things from its own folder and may not send anything to
+     another site. The heatmaps and timelines need inline styles. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Reads a Counter-Strike 2 demo in your browser and reviews the deaths of one player.">
+<title>CS2 demo review</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1v5M8 10v5M1 8h5M10 8h5' stroke='%231b64be' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="report.css">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+<script src="report.js" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <p class="title">CS2 demo review</p>
+    <p class="muted small">Reads a Counter-Strike 2 demo and shows what happened before each death.
+      I wrote the parser in Rust and compiled it to WebAssembly.
+      The demo is read on your own device and is not uploaded.</p>
+  </header>
+
+  <section id="start">
+    <label id="drop" class="card" for="file">
+      <b>Drop a .dem file here</b>
+      <span class="muted small">or click to choose one. A 300 MB demo takes a few seconds on a
+        computer and longer on a phone.</span>
+      <input type="file" id="file">
+    </label>
+    <p id="or"><button id="sample" type="button">Show the sample match</button>
+      <span class="muted small">A real match of mine without the names.</span></p>
+  </section>
+
+  <p id="status" class="card" role="status" hidden><span></span><progress max="1" value="0"></progress></p>
+  <p id="problem" class="card" role="alert" hidden></p>
+
+  <section id="pick" hidden>
+    <h2 id="match"></h2>
+    <p id="cost" class="muted small" hidden></p>
+    <p id="warning" class="card" hidden></p>
+    <p class="muted small">Pick a player. "Me" and "my" below mean this player.</p>
+    <div id="players"></div>
+  </section>
+
+  <article id="report"></article>
+
+  <p id="downloads" class="muted small" hidden>The numbers as files:
+    <button type="button" data-kind="data">JSON</button>
+    <button type="button" data-kind="ticks">every tick of this player as CSV</button>
+  </p>
+
+  <noscript><p class="card">The parser needs JavaScript and WebAssembly.</p></noscript>
+</main>
+</body>
+</html>

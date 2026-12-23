@@ -3,7 +3,7 @@
 use demo_analysis::heatmap::{Heatmap, What, CELL};
 use demo_analysis::model::{Flags, PlayerId, Side};
 use demo_analysis::review::{rank, review, Mistake, Review};
-use demo_analysis::stats::Stats;
+use demo_analysis::stats::{self, Stats};
 use demo_analysis::usage::{self, Usage};
 use demo_analysis::Match;
 use serde::Serialize;
@@ -84,6 +84,41 @@ pub fn heatmap(map: &Heatmap, name: &str, matches: usize, what: What) -> Json {
     })
 }
 
+/// What the web page needs to let someone pick a player.
+pub fn summary(m: &Match, warning: Option<String>) -> Json {
+    let all = stats::compute(m, |_, _| true);
+    let players: Vec<_> = by_adr(&all, None)
+        .into_iter()
+        .map(|p| {
+            let s = &all[p];
+            let side = m.rounds.iter().find_map(|r| r.side(p));
+            json!({
+                "id": p, "name": m.players[p].name, "first_side": side,
+                "rounds": s.rounds, "kills": s.kills, "deaths": s.deaths, "adr": s.adr(),
+            })
+        })
+        .collect();
+    json!({
+        "map": m.map, "rounds": m.rounds.len(), "warning": warning, "players": players,
+        "tick_records": m.ticks.iter().map(Vec::len).sum::<usize>(),
+    })
+}
+
+/// Takes out what says who played: names, Steam IDs and the version of the game.
+/// `me` becomes player 1, then come my teammates and then the others.
+pub fn anonymize(m: &mut Match, me: PlayerId) {
+    let first = |p: PlayerId| {
+        m.rounds.iter().find_map(|r| Some((r.side(p)?, r.side(me)?))).is_some_and(|(a, b)| a == b)
+    };
+    let mut order: Vec<PlayerId> = (0..m.players.len()).collect();
+    order.sort_by_key(|&p| (p != me, !first(p)));
+    for (i, p) in order.into_iter().enumerate() {
+        m.players[p].name = format!("Player {}", i + 1);
+        m.players[p].steam_id = 0;
+    }
+    m.build = 0;
+}
+
 /// The record of every `every`th tick as CSV.
 pub fn ticks(
     m: &Match,
@@ -136,4 +171,27 @@ pub fn ticks(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_is_left_in_an_anonymous_match() {
+        let (mut m, _) = demo_analysis::load(&test_demo::match_file()).unwrap();
+        let before = m.players.clone();
+        anonymize(&mut m, 2);
+        assert_eq!(m.players[2].name, "Player 1");
+        // Charlie and Delta are in one team.
+        assert_eq!(m.players[3].name, "Player 2");
+        let mut text = summary(&m, None).to_string() + &serde_json::to_string(&m).unwrap();
+        for p in 0..m.players.len() {
+            text += &crate::report::page(&m, p);
+        }
+        for p in before {
+            assert!(!text.contains(&p.name) && !text.contains(&p.steam_id.to_string()));
+        }
+    }
 }

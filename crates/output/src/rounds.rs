@@ -113,7 +113,7 @@ fn reason(reason: EndReason) -> &'static str {
     match reason {
         EndReason::BombExploded => "bomb exploded",
         EndReason::BombDefused => "bomb defused",
-        EndReason::Elimination => "everyone dead",
+        EndReason::Elimination => "one team eliminated",
         EndReason::TimeRanOut => "time ran out",
         EndReason::Surrender => "surrender",
         EndReason::Other => "other end",

@@ -149,6 +149,14 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Write a match without names and Steam IDs as the sample of the web page
+    Sample {
+        demo: PathBuf,
+        #[arg(long, default_value = "zvezda")]
+        player: String,
+        #[arg(long, default_value = "web/sample")]
+        out: PathBuf,
+    },
     /// Print the record of every tick as CSV: position, angles, velocity, health, money...
     Ticks {
         demo: PathBuf,
@@ -178,6 +186,7 @@ fn run(cli: Cli) -> AnyResult {
             usage::heatmaps(&demos, &player, what.into(), side.map(Side::from), &out, json)
         }
         Command::Report { demo, player, out } => report::run(&demo, &player, out),
+        Command::Sample { demo, player, out } => report::sample(&demo, &player, &out),
         Command::Ticks { demo, player, every } => {
             matches::print_ticks(&demo, player.as_deref(), every)
         }

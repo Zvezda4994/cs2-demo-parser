@@ -294,7 +294,7 @@ impl Flags {
 impl PlayerTick {
     /// Horizontal speed in units per second.
     pub fn speed(&self) -> f32 {
-        self.vel[0].hypot(self.vel[1])
+        crate::math::hypot(self.vel[0], self.vel[1])
     }
 
     pub fn eye(&self) -> Vec3 {

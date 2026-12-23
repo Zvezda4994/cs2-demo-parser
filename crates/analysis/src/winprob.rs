@@ -10,6 +10,7 @@
 //! development demos. It knows nothing about positions, money or time left, so it
 //! is only good for comparing deaths with each other.
 
+use crate::math::powf;
 use crate::model::*;
 use crate::stats::played;
 
@@ -27,11 +28,11 @@ pub fn t_wins_with(t: usize, ct: usize, planted: bool, strength: f32, plant: f32
         // With the bomb down, T can win without anyone left. How often is not
         // something my few demos can tell, so this is the plant factor against
         // the usual number of CTs.
-        (0, _) if planted => plant / (plant + 3.0 * (ct as f32).powf(strength)),
+        (0, _) if planted => plant / (plant + 3.0 * powf(ct as f32, strength)),
         (0, _) => 0.0,
         (_, 0) => 1.0,
         _ => {
-            let odds = (t as f32 / ct as f32).powf(strength) * if planted { plant } else { 1.0 };
+            let odds = powf(t as f32 / ct as f32, strength) * if planted { plant } else { 1.0 };
             odds / (1.0 + odds)
         }
     }

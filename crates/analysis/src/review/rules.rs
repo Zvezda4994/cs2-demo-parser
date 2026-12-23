@@ -339,7 +339,7 @@ fn repeeked(ctx: &DeathContext) -> Option<Flag> {
 
 /// Compass direction from one point to another, in degrees.
 pub fn yaw_to(from: Vec3, to: Vec3) -> f32 {
-    (to[1] - from[1]).atan2(to[0] - from[0]).to_degrees()
+    crate::math::atan2_degrees(to[1] - from[1], to[0] - from[0])
 }
 
 /// Difference between two directions, 0 to 180.

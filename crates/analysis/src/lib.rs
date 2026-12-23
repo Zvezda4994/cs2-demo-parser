@@ -3,6 +3,7 @@
 
 pub mod collect;
 pub mod heatmap;
+mod math;
 pub mod model;
 pub mod review;
 pub mod stats;

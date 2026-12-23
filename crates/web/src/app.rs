@@ -5,7 +5,20 @@ use demo_analysis::heatmap::{Heatmap, What};
 use demo_analysis::model::{PlayerId, Side};
 use demo_analysis::{stats, Loader, Match};
 use demo_output::{data, report};
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{json, Value as Json};
+
+/// The JSON download. Not `json!` for all of it, because that turns every f32 into an
+/// f64 and then writes digits that mean nothing, 1.6699082851409912 for 1.6699083.
+#[derive(Serialize)]
+struct Everything<'a> {
+    #[serde(rename = "match")]
+    m: &'a Match,
+    stats: Json,
+    reviews: Vec<data::Ranked>,
+    usage: Json,
+    heatmaps: Vec<Json>,
+}
 
 #[derive(Default)]
 pub struct App {
@@ -32,7 +45,8 @@ impl App {
         self.input = Vec::new();
         match std::mem::take(&mut self.loader).finish() {
             Ok((m, warning)) => {
-                self.output = summary(&m, warning.map(|e| e.to_string())).into_bytes();
+                let info = data::summary(&m, warning.map(|e| e.to_string()));
+                self.output = info.to_string().into_bytes();
                 self.m = Some(m);
                 true
             }
@@ -72,15 +86,17 @@ impl App {
                     data::heatmap(&map, &m.map, 1, what)
                 })
                 .collect();
-            json!({
-                "match": m,
-                "stats": data::stats(m, &all, &data::by_adr(&all, None)),
-                "reviews": data::reviews(m),
-                "usage": { "both": usage(None), "t": usage(Some(Side::T)), "ct": usage(Some(Side::Ct)) },
-                "heatmaps": heatmaps,
-            })
-            .to_string()
-            .into_bytes()
+            let everything = Everything {
+                m,
+                stats: data::stats(m, &all, &data::by_adr(&all, None)),
+                reviews: data::reviews(m),
+                usage: json!({
+                    "both": usage(None), "t": usage(Some(Side::T)), "ct": usage(Some(Side::Ct)),
+                }),
+                heatmaps,
+            };
+            // Only fails for maps with keys that are no text, and there are none.
+            serde_json::to_vec(&everything).unwrap_or_default()
         })
     }
 
@@ -94,32 +110,10 @@ impl App {
     }
 }
 
-/// What the page needs to let someone pick a player.
-fn summary(m: &Match, warning: Option<String>) -> String {
-    let all = stats::compute(m, |_, _| true);
-    let players: Vec<_> = data::by_adr(&all, None)
-        .into_iter()
-        .map(|p| {
-            let s = &all[p];
-            let side = m.rounds.iter().find_map(|r| r.side(p));
-            json!({
-                "id": p, "name": m.players[p].name, "first_side": side,
-                "rounds": s.rounds, "kills": s.kills, "deaths": s.deaths, "adr": s.adr(),
-            })
-        })
-        .collect();
-    json!({
-        "map": m.map, "rounds": m.rounds.len(), "warning": warning, "players": players,
-        "tick_records": m.ticks.iter().map(Vec::len).sum::<usize>(),
-    })
-    .to_string()
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use serde_json::Value as Json;
 
     fn send(app: &mut App, file: &[u8], piece: usize) -> bool {
         for bytes in file.chunks(piece) {
