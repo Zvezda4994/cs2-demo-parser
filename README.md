@@ -5,6 +5,10 @@ reads a `.dem` file from the first byte (no existing parser library), rebuilds t
 match, and tells me for each of my deaths what happened before it and which of my
 rules it breaks.
 
+It also runs in the browser: https://zvezda4994.github.io/cs2-demo-parser/
+([sample match](https://zvezda4994.github.io/cs2-demo-parser/#sample), if you have no demo). The demo is read on your own
+computer and is not uploaded.
+
 - `crates/parser`: the file format. Frames, bit reader, string tables, send tables,
   field paths, entities, game events.
 - `crates/analysis`: knows Counter-Strike. Rounds, kills, economy, a record for every
@@ -81,9 +85,10 @@ and open http://127.0.0.1:8000. Opening `index.html` from the disk does not work
 because browsers don't start workers from there. On Windows with the GNU toolchain the
 build looks for the `dlltool` from above under the name `.cargo/dlltool.exe`.
 
-It is only static files, so GitHub Pages can host it for free (for a public
-repository). In the settings of the repository, set Pages to "GitHub Actions" once.
-Then every push to main builds and publishes it (`.github/workflows/pages.yml`).
+It is only static files, so GitHub Pages hosts it for free. Every push to main builds and
+publishes it (`.github/workflows/pages.yml`). In a fork, Pages has to be set to "GitHub
+Actions" once in the settings of the repository. `scripts/check_web.mjs` can also check the
+published page, with `SITE` set to its address.
 
 The sample comes from `cs2demo sample match.dem`. It has to be written again when the
 report changes.

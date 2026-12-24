@@ -10,7 +10,8 @@
 // It also looks at every network request, because the demo must not leave the browser.
 //
 // Needs Node 22 or newer, Chrome, `cargo build --release` and scripts/build_web.py.
-// PLAYER and CHROME can be set as environment variables. It talks to Chrome with the DevTools protocol directly, so there is nothing to install.
+// PLAYER and CHROME can be set as environment variables, and SITE to the address of the
+// published page (with a / at the end) to check that one instead of my local copy. It talks to Chrome with the DevTools protocol directly, so there is nothing to install.
 
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -31,6 +32,7 @@ const CHROME = process.env.CHROME ?? {
   darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 }[process.platform] ?? 'google-chrome';
 const PLAYER = process.env.PLAYER ?? 'zvezda';
+console.log(process.env.SITE ?? 'local copy');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'check-web-'));
 const run = promisify(execFile);
 const cli = async (...args) => (await run(CLI, args, { maxBuffer: 1 << 30 })).stdout;
@@ -78,7 +80,7 @@ const server = http.createServer((request, response) => {
   fs.createReadStream(file).pipe(response);
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+const PAGE = process.env.SITE ?? `http://127.0.0.1:${server.address().port}${FOLDER}`;
 
 // ---- Chrome ----
 
@@ -151,7 +153,7 @@ async function openPage(size, hash = '') {
   await send('Emulation.setDeviceMetricsOverride',
     { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: size[0] < 768 }, sessionId);
   await send('Emulation.setTouchEmulationEnabled', { enabled: size[0] < 768 }, sessionId);
-  await send('Page.navigate', { url: `${ORIGIN}${FOLDER}${hash}` }, sessionId);
+  await send('Page.navigate', { url: PAGE + hash }, sessionId);
 
   const evaluate = async (expression) => {
     const { result, exceptionDetails } = await send('Runtime.evaluate',
@@ -211,7 +213,7 @@ async function checkPage(page, size) {
   const wide = await page.evaluate(`document.documentElement.scrollWidth - document.documentElement.clientWidth`);
   check(`fits into ${size[0]} pixels`, wide <= 0, `${wide} too wide`);
   const outside = page.requests.filter((r) => !/^(data|blob):/.test(r.url)
-    && (!r.url.startsWith(ORIGIN + FOLDER) || r.method !== 'GET' || r.hasPostData));
+    && (!r.url.startsWith(PAGE) || r.method !== 'GET' || r.hasPostData));
   check('nothing sent anywhere', !outside.length && page.requests.length > 0,
     `${page.requests.length} requests, all of them GET for the files of the page`);
   check('no errors in the console', !page.problems.length, page.problems.join(', '));
@@ -290,6 +292,10 @@ async function checkSample(size) {
   check('every player opens', players === 10, `${players}`);
   const parts = await page.evaluate(`['deaths', 'utility', 'heatmaps', 'rounds', 'everyone'].filter((id) => document.getElementById(id)).length`);
   check('all parts are there', parts === 5);
+  const direct = await openPage(size, '#sample');
+  await direct.until(`!!document.querySelector('#report h1')`);
+  check('#sample opens it directly', !direct.problems.length);
+  await direct.close();
   check('the parser was not loaded', !page.requests.some((r) => r.url.endsWith('.wasm')));
   await checkPage(page, size);
   await page.close();
