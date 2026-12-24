@@ -7,6 +7,9 @@
 //! ```text
 //! FUZZ_RUNS=50000 FUZZ_DEMO=match.dem cargo test --release -p demo-analysis --test fuzz
 //! ```
+//!
+//! With `--release` numbers wrap around silently. Set
+//! `CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true` too, or an overflow is not found.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use cap::Cap;

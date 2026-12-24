@@ -753,7 +753,8 @@ fn health_lost(m: &mut Match) {
             Some(&(tick, health)) if tick == hit.tick => health,
             _ => m.before(hit.victim, hit.tick).map_or(100, |t| t.health.into()),
         };
-        let after = hit.health;
+        // A damaged file can say anything here, and the sums must not overflow.
+        let after = hit.health.clamp(0, u8::MAX.into());
         hit.health = (before - after).max(0);
         last.insert(hit.victim, (hit.tick, after));
     }
@@ -763,6 +764,8 @@ fn health_lost(m: &mut Match) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::Builder;
+    use Side::{Ct, T};
 
     #[test]
     fn replayed_rounds_replace_the_old_ones() {
@@ -784,6 +787,18 @@ mod tests {
         assert_eq!(rounds, [(1, 100), (2, 400)]);
         assert_eq!(c.out.rounds[0].last_tick, 399);
         assert_eq!(c.out.blinds.len(), 1);
+    }
+
+    #[test]
+    fn impossible_health_after_a_hit() {
+        let mut b = Builder::new(&[T, T, Ct, Ct]);
+        b.round(T).damage(5.0, 0, 2, 40, "ak47").damage(6.0, 0, 3, 40, "ak47");
+        let mut m = b.build();
+        // `health` is what is left here, until `health_lost` has run.
+        m.damage[0].health = i32::MIN;
+        m.damage[1].health = i32::MAX;
+        health_lost(&mut m);
+        assert_eq!([m.damage[0].health, m.damage[1].health], [100, 0]);
     }
 
     #[test]

@@ -236,8 +236,11 @@ the page inserts it. Names are escaped in Rust.
    million field values. One review value differed, and that was a mistake in my script.
 5. Fuzz tests damage one layer at a time. If I only flip bytes in the file, snappy notices
    and nothing behind it gets tested. So I unpack, damage, and pack again with correct
-   sizes. This found four bugs, among them
-   an overflow when a damaged position ended up in a heatmap.
+   sizes. This found five bugs, among them
+   an overflow when a damaged position ended up in a heatmap. The fifth one was found by CI,
+   which uses new seeds every time: a flash with an impossible length. I had missed it
+   because my long runs were release builds, and those don't check for overflow. Next to
+   it I found a sixth one of the same kind by reading the code.
 
 ## Questions I expect
 

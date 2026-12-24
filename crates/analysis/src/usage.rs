@@ -232,7 +232,8 @@ pub fn compute(m: &Match, player: PlayerId, include: impl Fn(&Round, Side) -> bo
         u.enemies_flashed += 1;
         u.enemies_really_flashed += u32::from(real);
         u.enemy_blind_seconds += b.seconds;
-        let until = b.tick + m.ticks_in(b.seconds);
+        // In a damaged file the flash can last longer than there are ticks.
+        let until = b.tick.saturating_add(m.ticks_in(b.seconds));
         let killed = m
             .kills
             .iter()
@@ -329,6 +330,15 @@ mod tests {
         );
         assert_eq!((u.friends_flashed, u.flash_kills), (1, 1));
         assert_eq!(u.enemies_per_flash(), 0.5);
+    }
+
+    /// The fuzz test in CI found this one: the end of the flash was too big for a tick.
+    #[test]
+    fn impossible_flash_length() {
+        let mut b = Builder::new(&[T, T, Ct, Ct]);
+        b.round(T).kill(8.0, 1, 2);
+        blind(&mut b, 6.0, 2, 1e30, false);
+        assert_eq!(compute(&b.build(), 0, |_, _| true).flash_kills, 1);
     }
 
     #[test]
