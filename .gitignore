@@ -9,8 +9,6 @@
 /out/
 /oracle-cache/
 
-CLAUDE.md
-.claude/
 __pycache__/
 .venv/
 /.cargo/
