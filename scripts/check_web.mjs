@@ -338,6 +338,11 @@ chrome.kill();
 await closed;
 server.close();
 server.closeAllConnections();
-// Chrome needs a moment to let go of its files.
-fs.rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+// Chrome needs a moment to let go of its files. On Windows it sometimes holds one for longer.
+// That says nothing about the page, so it is only a message.
+try {
+  fs.rmSync(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+} catch {
+  console.log(`could not delete ${temp}`);
+}
 process.exitCode = failed ? 1 : 0;
